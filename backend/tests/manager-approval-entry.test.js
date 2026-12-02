@@ -40,7 +40,7 @@ function submittedEntry(overrides = {}) {
   };
 }
 
-function clientFor(entry, { breakMinutes = 30 } = {}) {
+function clientFor(entry, { breakMinutes = 30, invoicedItems = 0 } = {}) {
   const updates = [];
   const audits = [];
   return {
@@ -64,6 +64,9 @@ function clientFor(entry, { breakMinutes = 30 } = {}) {
     },
     company: {
       findUnique: async () => ({ breakMinutes }),
+    },
+    invoiceItem: {
+      count: async () => invoicedItems,
     },
     auditLog: {
       create: async ({ data }) => {
@@ -98,10 +101,61 @@ test('manager edits a submitted shift while keeping it in the approval', async (
   assert.equal(client.audits[0].targetUserId, 'employee-user-1');
 });
 
-test('manager cannot edit an entry that is no longer pending review', async () => {
+test('manager can correct approved hours when no active invoice includes the entry', async () => {
   const entry = submittedEntry({
     status: 'APPROVED',
     weeklySubmission: { id: 'submission-1', status: 'APPROVED' },
+  });
+  const client = clientFor(entry);
+
+  const result = await updateSubmittedWorkEntryByManager(client, managerContext(), entry.id, {
+    hours: '7.50',
+    breakMinutes: 45,
+  });
+
+  assert.equal(client.updates.length, 1);
+  assert.equal(client.updates[0].hours, '7.50');
+  assert.equal(client.updates[0].grossHours, '8.25');
+  assert.equal(client.updates[0].breakMinutes, 45);
+  assert.equal(result.hours, '7.50');
+  assert.equal(client.audits[0].action, 'work_entry.manager_updated');
+});
+
+test('manager can correct imported approved hours without a weekly submission', async () => {
+  const entry = submittedEntry({
+    status: 'APPROVED',
+    weeklySubmissionId: null,
+    weeklySubmission: null,
+  });
+  const client = clientFor(entry);
+
+  const result = await updateSubmittedWorkEntryByManager(client, managerContext(), entry.id, { hours: '7.50' });
+
+  assert.equal(client.updates.length, 1);
+  assert.equal(client.updates[0].hours, '7.50');
+  assert.equal(client.updates[0].breakMinutes, 0);
+  assert.equal(result.weeklySubmissionId, '');
+  assert.equal(client.audits[0].action, 'work_entry.manager_updated');
+});
+
+test('manager cannot correct approved hours while an active invoice includes the entry', async () => {
+  const entry = submittedEntry({
+    status: 'APPROVED',
+    weeklySubmission: { id: 'submission-1', status: 'APPROVED' },
+  });
+  const client = clientFor(entry, { invoicedItems: 1 });
+
+  await assert.rejects(
+    updateSubmittedWorkEntryByManager(client, managerContext(), entry.id, { hours: '7.50' }),
+    /cancel the invoice before editing/i,
+  );
+  assert.equal(client.updates.length, 0);
+});
+
+test('manager cannot edit an entry whose submission was rejected', async () => {
+  const entry = submittedEntry({
+    status: 'REJECTED',
+    weeklySubmission: { id: 'submission-1', status: 'REJECTED' },
   });
   const client = clientFor(entry);
 
