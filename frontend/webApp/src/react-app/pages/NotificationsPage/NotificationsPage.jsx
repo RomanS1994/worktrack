@@ -136,7 +136,7 @@ function localizeNotification(notification, t, language) {
   }
 
   if (type === 'work_entry.hours_changed') {
-    const match = String(notification.message || '').match(/for (\\d{4}-\\d{2}-\\d{2}) changed from (\\d+(?:\\.\\d+)?) h to (\\d+(?:\\.\\d+)?) h/i);
+    const match = String(notification.message || '').match(/for (\d{4}-\d{2}-\d{2}) changed from (\d+(?:\.\d+)?) h to (\d+(?:\.\d+)?) h/i);
     if (!match) return { title: notification.title, message: notification.message };
     const [, date, before, after] = match;
     return {
