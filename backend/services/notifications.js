@@ -118,6 +118,19 @@ export function localizePushNotification(notification, rawLanguage = 'uk') {
     };
   }
 
+  if (type === 'work_entry.hours_changed') {
+    const match = String(notification?.message || '').match(/for (\\d{4}-\\d{2}-\\d{2}) changed from (\\d+(?:\\.\\d+)?) h to (\\d+(?:\\.\\d+)?) h/i);
+    if (!match) return payload;
+    const [, date, previousHours, updatedHours] = match;
+    return {
+      ...payload,
+      title: language === 'cs' ? `Změna hodin za ${date}` : `Зміна годин за ${date}`,
+      message: language === 'cs'
+        ? `Bylo ${previousHours} h, nyní ${updatedHours} h.`
+        : `Було ${previousHours} год, стало ${updatedHours} год.`,
+    };
+  }
+
   if (type.startsWith('invoice.')) {
     const number = extractInvoiceNumber(notification) || '—';
     if (type === 'invoice.sent') {
