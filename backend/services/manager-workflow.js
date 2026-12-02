@@ -1,6 +1,7 @@
 import { changedRateHistory, ratesForDate, rateDate } from './membership-rates.js';
 import { randomUUID } from 'node:crypto';
 
+import { createNotification } from './notifications.js';
 import { hashPassword } from '../auth/tokens.js';
 import { createAuditLog } from '../db/prisma-helpers.js';
 import { normalizeEmail, normalizeText, nowIso } from '../validation/common.js';
@@ -514,6 +515,19 @@ export async function updateSubmittedWorkEntryByManager(client, context, entryId
     before: serializeWorkEntry(existing),
     after: serializeWorkEntry(entry),
   });
+  const previousHours = Number(existing.hours).toFixed(2);
+  const updatedHours = Number(entry.hours).toFixed(2);
+  if (previousHours !== updatedHours && entry.employeeMembership?.userId) {
+    const workDate = entry.workDate.toISOString().slice(0, 10);
+    await createNotification(client, {
+      companyId: managerMembership.companyId,
+      recipientMembershipId: entry.employeeMembershipId,
+      type: 'work_entry.hours_changed',
+      title: 'Work hours updated',
+      message: `Work hours for ${workDate} changed from ${previousHours} h to ${updatedHours} h.`,
+      href: `/hours?date=${workDate}`,
+    });
+  }
   return {
     ...serializeWorkEntry(entry),
     startTime: entry.startTime || null,
