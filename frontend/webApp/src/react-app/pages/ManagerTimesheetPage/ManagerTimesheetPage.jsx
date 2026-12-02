@@ -4,6 +4,7 @@ import { getApiErrorMessage } from '@shared/app/api/getApiErrorMessage.js';
 import { useI18n } from '@shared/app/i18n/useI18n.js';
 import { SvgIcon } from '@shared/app/components/SvgIcon/SvgIcon.jsx';
 import { useGetManagerTimesheetQuery, useSaveManagerTimesheetBulkMutation, useSaveManagerTimesheetCellMutation } from '../../features/worktrack/managerTimesheetApi.js';
+import { useUpdateManagerWorkEntryMutation } from '../../features/worktrack/worktrackApi.js';
 import './ManagerTimesheetPage.css';
 
 const COPY = {
@@ -154,6 +155,10 @@ export function ManagerTimesheetPage() {
   const [month, setMonth] = useState(targetMonth || currentMonth);
   const [weekIndex, setWeekIndex] = useState(0);
   const [selected, setSelected] = useState(null);
+  const correctionCopy = ({uk:{edit:'Редагувати години працівника',match:'Прирівняти до ваших годин',hours:'Години працівника',choose:'Робочий запис'},cs:{edit:'Upravit hodiny zaměstnance',match:'Použít vaše hodiny',hours:'Hodiny zaměstnance',choose:'Pracovní záznam'},en:{edit:'Edit employee hours',match:'Use your hours',hours:'Employee hours',choose:'Work entry'}})[language] || {edit:'Редагувати години працівника',match:'Прирівняти до ваших годин',hours:'Години працівника',choose:'Робочий запис'};
+  const [correction, setCorrection] = useState(null);
+  const [correctionError, setCorrectionError] = useState('');
+  const [updateEmployeeEntry, {isLoading: correcting}] = useUpdateManagerWorkEntryMutation();
   const [hours, setHours] = useState('');
   const [breakMinutes, setBreakMinutes] = useState('');
   const [projectId, setProjectId] = useState('');
@@ -167,7 +172,7 @@ export function ManagerTimesheetPage() {
   const [quickFillOverwrite, setQuickFillOverwrite] = useState(false);
   const [quickFillMessage, setQuickFillMessage] = useState('');
 
-  const { data, error, isFetching } = useGetManagerTimesheetQuery(month);
+  const { data, error, isFetching, refetch } = useGetManagerTimesheetQuery(month);
   const [saveCell, { isLoading: isSaving, error: saveError }] = useSaveManagerTimesheetCellMutation();
   const [saveBulk, { isLoading: isBulkSaving, error: bulkSaveError }] = useSaveManagerTimesheetBulkMutation();
 
@@ -281,6 +286,20 @@ export function ManagerTimesheetPage() {
     if (openedFromApprovals) navigate('/approvals');
   }
 
+  async function saveCorrection(event) {
+    event.preventDefault();
+    if (!correction || correcting) return;
+    setCorrectionError('');
+    try {
+      await updateEmployeeEntry({entryId:correction.id,hours:correction.hours,projectId:correction.projectId}).unwrap();
+      await refetch();
+      setCorrection(null);
+      setSelected(null);
+    } catch (error) {
+      setCorrectionError(getApiErrorMessage(error));
+    }
+  }
+
   const selectedProblems = selected ? problemDetails(selected.day, copy) : [];
   const selectedReasons = selected?.day?.reasons || [];
 
@@ -377,7 +396,7 @@ export function ManagerTimesheetPage() {
       </form>
     </div> : null}
 
-    {selected ? <div className="managerTimesheetModalBackdrop" onMouseDown={event => { if (event.target === event.currentTarget) setSelected(null); }}>
+    {selected && !correction ? <div className="managerTimesheetModalBackdrop" onMouseDown={event => { if (event.target === event.currentTarget) setSelected(null); }}>
       <form className="managerTimesheetModal screenCard" onSubmit={submitCell}>
         <div className="managerTimesheetModalHead"><div><span>{selected.day.date}</span><h2>{selected.row.name}</h2></div><button type="button" onClick={() => setSelected(null)} aria-label={copy.close}>×</button></div>
 
@@ -391,6 +410,7 @@ export function ManagerTimesheetPage() {
           {selectedProblems.map(item => <article className={`managerTimesheetIssue is-${item.tone}`} key={`${item.title}:${item.text}`}><span>{item.tone === 'ok' ? '✓' : item.tone === 'warning' ? '!' : '×'}</span><div><strong>{item.title}</strong><small>{item.text}</small></div></article>)}
         </section> : null}
 
+        {selected.day.employeeEntries?.length ? <button type="button" className="secondaryButton" onClick={() => {setCorrectionError(''); const entry=selected.day.employeeEntries[0]; setCorrection({...entry,hours:String(entry.hours)});}}><SvgIcon name="edit" /> {correctionCopy.edit}</button> : null}
         <label className={selectedReasons.includes('hours') ? 'is-problem' : ''}>{copy.yourHours}<input inputMode="decimal" value={hours} onChange={event => setHours(event.target.value.replace(',', '.'))} placeholder="8" /></label>
         <label className={selectedReasons.includes('break') ? 'is-problem' : ''}>{copy.lunch}<input inputMode="numeric" value={breakMinutes} onChange={event => setBreakMinutes(event.target.value)} placeholder="30" /></label>
         <label className={selectedReasons.includes('project') ? 'is-problem' : ''}>{copy.projectLabel}<select value={projectId} onChange={event => setProjectId(event.target.value)}><option value="">{copy.notSpecified}</option>{projects.map(project => <option key={project.id} value={project.id}>{project.name}</option>)}</select></label>
@@ -406,5 +426,16 @@ export function ManagerTimesheetPage() {
         </div>
       </form>
     </div> : null}
+    {selected && correction ? <div className="managerTimesheetModalBackdrop">
+      <form className="managerTimesheetModal screenCard" onSubmit={saveCorrection} role="dialog" aria-modal="true" aria-label={correctionCopy.edit}>
+        <div className="managerTimesheetModalHead"><div><span>{selected.day.date} · {selected.row.name}</span><h2>{correctionCopy.edit}</h2></div><button type="button" disabled={correcting} onClick={() => setCorrection(null)} aria-label={copy.close}>×</button></div>
+        {selected.day.employeeEntries.length > 1 ? <label>{correctionCopy.choose}<select value={correction.id} disabled={correcting} onChange={event => {const entry=selected.day.employeeEntries.find(item=>item.id===event.target.value);setCorrection({...entry,hours:String(entry.hours)});}}>{selected.day.employeeEntries.map(entry=><option key={entry.id} value={entry.id}>{entry.projectName} · {entry.hours} h</option>)}</select></label> : null}
+        <label>{correctionCopy.hours}<input required type="number" min="0.01" max="24" step="0.01" value={correction.hours} disabled={correcting} onChange={event=>setCorrection(current=>({...current,hours:event.target.value}))}/></label>
+        {selected.day.employeeEntries.length===1 && displayManagerHours(selected.day)>0 ? <button type="button" className="secondaryButton" disabled={correcting} onClick={()=>setCorrection(current=>({...current,hours:String(displayManagerHours(selected.day))}))}>{correctionCopy.match}</button> : null}
+        <label>{copy.projectLabel}<select required value={correction.projectId} disabled={correcting} onChange={event=>setCorrection(current=>({...current,projectId:event.target.value}))}>{!projects.some(project=>project.id===correction.projectId) ? <option value={correction.projectId}>{correction.projectName}</option>:null}{projects.map(project=><option key={project.id} value={project.id}>{project.name}</option>)}</select></label>
+        {correctionError ? <p role="alert" className="statusNote is-error">{correctionError}</p>:null}
+        <div className="managerTimesheetModalActions"><button type="button" className="secondaryButton" disabled={correcting} onClick={()=>setCorrection(null)}>{copy.cancel}</button><button type="submit" className="primaryButton" disabled={correcting}>{correcting?copy.saving:copy.save}</button></div>
+      </form>
+    </div>:null}
   </section>;
 }
