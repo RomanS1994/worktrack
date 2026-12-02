@@ -12,6 +12,8 @@ export const notificationMessages = {
       reopenedTitle: 'Погодження скасовано',
       reopenedMessage: 'Ваші години за {period} повернуто на повторну перевірку.',
       reopenedFallback: 'Погоджений тиждень повернуто на повторну перевірку.',
+      hoursChangedTitle: 'Змінено години за {date}',
+      hoursChangedMessage: 'Було {before} год, стало {after} год.',
     },
   },
   cs: {
@@ -27,6 +29,8 @@ export const notificationMessages = {
       reopenedTitle: 'Schválení bylo zrušeno',
       reopenedMessage: 'Vaše práce za období {period} byla vrácena ke kontrole.',
       reopenedFallback: 'Schválený týden byl vrácen ke kontrole.',
+      hoursChangedTitle: 'Změna hodin za {date}',
+      hoursChangedMessage: 'Původně {before} h, nyní {after} h.',
     },
   },
   en: {
@@ -42,6 +46,8 @@ export const notificationMessages = {
       reopenedTitle: 'Approval cancelled',
       reopenedMessage: 'Your work for {period} was returned to review.',
       reopenedFallback: 'The approved week was returned to review.',
+      hoursChangedTitle: 'Work hours changed for {date}',
+      hoursChangedMessage: 'Changed from {before} h to {after} h.',
     },
   },
 };
