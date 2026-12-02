@@ -316,7 +316,7 @@ export async function getManagerTimesheet(client, context, { month, compact = fa
       employeeId: employee.id,
       name: employeeName(employee),
       status: employee.status,
-      canEdit: true,
+      canEdit: employee.id !== manager.id,
       employeeTotal: round2(employeeTotal),
       managerTotal: round2(managerTotal),
       employeeNetTotal: round2(days.reduce((sum, day) => sum + Number(day.employeeNetHours || 0), 0)),
