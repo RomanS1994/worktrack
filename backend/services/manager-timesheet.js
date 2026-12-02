@@ -201,7 +201,7 @@ export async function getManagerTimesheet(client, context, { month, compact = fa
       projectNames: new Set(),
       entries: [],
     };
-    current.entries.push({ id: entry.id, hours: Number(entry.hours), projectId: entry.projectId, projectName: entry.project?.name, status: entry.status });
+    current.entries.push({ id: entry.id, hours: Number(entry.hours), breakMinutes: entry.breakMinutes ?? defaultBreakMinutes, projectId: entry.projectId, projectName: entry.project?.name, status: entry.status });
     current.hours += Number(entry.hours || 0);
     const entryBreak = entry.breakMinutes == null ? defaultBreakMinutes : Number(entry.breakMinutes || 0);
     current.breakMinutes = Math.max(current.breakMinutes || 0, entryBreak);
