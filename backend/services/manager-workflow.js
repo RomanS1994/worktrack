@@ -431,7 +431,10 @@ export async function updateSubmittedWorkEntryByManager(client, context, entryId
   });
   if (!existing || existing.companyId !== managerMembership.companyId) throw new Error('Work entry not found');
   if (existing.employeeMembershipId === managerMembership.id) throw new Error('Managers cannot review their own submission');
-  // Imported legacy entries do not belong to a weekly submission, but they are\n  // still approved work records managers need to correct retroactively.\n  const approvedCorrection = existing.status === 'APPROVED'\n    && (!existing.weeklySubmissionId || existing.weeklySubmission?.status === 'APPROVED');
+  // Imported legacy entries do not belong to a weekly submission, but they are
+  // still approved work records managers need to correct retroactively.
+  const approvedCorrection = existing.status === 'APPROVED'
+    && (!existing.weeklySubmissionId || existing.weeklySubmission?.status === 'APPROVED');
   if (!approvedCorrection && (existing.status !== REVIEWABLE_STATUS || existing.weeklySubmission?.status !== REVIEWABLE_STATUS)) {
     throw new Error('Work entry is not pending review');
   }
