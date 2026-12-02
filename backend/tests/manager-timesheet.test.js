@@ -125,12 +125,13 @@ test('manager timesheet preserves submitted net hours instead of deducting lunch
   assert.equal(payload.summary.problems, 0);
 });
 
-test('manager cannot edit their own timesheet row', async () => {
+test('manager can edit their own control timesheet but cannot correct their submitted work entries', async () => {
   const self = employee({ id: 'manager-1', role: 'MANAGER', user: { name: 'Manager' } });
   const payload = await getManagerTimesheet(readClient({ employees: [self] }), context(), { month: '2026-08' });
 
   assert.equal(payload.rows[0].employeeId, 'manager-1');
-  assert.equal(payload.rows[0].canEdit, false);
+  assert.equal(payload.rows[0].canEdit, true);
+  assert.equal(payload.rows[0].canCorrectEmployee, false);
 });
 
 test('manager timesheet does not add a quarter hour when a submitted entry has a 15 minute break snapshot', async () => {
