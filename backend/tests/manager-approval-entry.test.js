@@ -101,6 +101,22 @@ test('manager edits a submitted shift while keeping it in the approval', async (
   assert.equal(client.audits[0].targetUserId, 'employee-user-1');
 });
 
+test('manager can correct their own employee submission from the timesheet', async () => {
+  const entry = submittedEntry({
+    employeeMembershipId: 'manager-membership-1',
+    employeeMembership: { userId: 'manager-user-1' },
+  });
+  const client = clientFor(entry);
+
+  const result = await updateSubmittedWorkEntryByManager(client, managerContext(), entry.id, { hours: '7.50' });
+
+  assert.equal(client.updates.length, 1);
+  assert.equal(client.updates[0].hours, '7.50');
+  assert.equal(result.hours, '7.50');
+  assert.equal(client.audits[0].action, 'work_entry.manager_updated');
+  assert.equal(client.audits[0].targetUserId, 'manager-user-1');
+});
+
 test('manager can correct approved hours when no active invoice includes the entry', async () => {
   const entry = submittedEntry({
     status: 'APPROVED',

@@ -430,7 +430,6 @@ export async function updateSubmittedWorkEntryByManager(client, context, entryId
     include: { weeklySubmission: true, project: true, employeeMembership: { select: { userId: true } } },
   });
   if (!existing || existing.companyId !== managerMembership.companyId) throw new Error('Work entry not found');
-  if (existing.employeeMembershipId === managerMembership.id) throw new Error('Managers cannot review their own submission');
   // Imported legacy entries do not belong to a weekly submission, but they are
   // still approved work records managers need to correct retroactively.
   const approvedCorrection = existing.status === 'APPROVED'
