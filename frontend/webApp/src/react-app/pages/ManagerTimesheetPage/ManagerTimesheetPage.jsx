@@ -291,7 +291,7 @@ export function ManagerTimesheetPage() {
     if (!correction || correcting) return;
     setCorrectionError('');
     try {
-      await updateEmployeeEntry({entryId:correction.id,hours:correction.hours,projectId:correction.projectId}).unwrap();
+      await updateEmployeeEntry({entryId:correction.id,hours:correction.hours,breakMinutes:correction.breakMinutes,projectId:correction.projectId}).unwrap();
       await refetch();
       setCorrection(null);
       setSelected(null);
@@ -431,7 +431,8 @@ export function ManagerTimesheetPage() {
         <div className="managerTimesheetModalHead"><div><span>{selected.day.date} · {selected.row.name}</span><h2>{correctionCopy.edit}</h2></div><button type="button" disabled={correcting} onClick={() => setCorrection(null)} aria-label={copy.close}>×</button></div>
         {selected.day.employeeEntries.length > 1 ? <label>{correctionCopy.choose}<select value={correction.id} disabled={correcting} onChange={event => {const entry=selected.day.employeeEntries.find(item=>item.id===event.target.value);setCorrection({...entry,hours:String(entry.hours)});}}>{selected.day.employeeEntries.map(entry=><option key={entry.id} value={entry.id}>{entry.projectName} · {entry.hours} h</option>)}</select></label> : null}
         <label>{correctionCopy.hours}<input required type="number" min="0.01" max="24" step="0.01" value={correction.hours} disabled={correcting} onChange={event=>setCorrection(current=>({...current,hours:event.target.value}))}/></label>
-        {selected.day.employeeEntries.length===1 && displayManagerHours(selected.day)>0 ? <button type="button" className="secondaryButton" disabled={correcting} onClick={()=>setCorrection(current=>({...current,hours:String(displayManagerHours(selected.day))}))}>{correctionCopy.match}</button> : null}
+        <label>{copy.lunch}<input required type="number" min="0" max="1440" step="1" value={correction.breakMinutes ?? 0} disabled={correcting} onChange={event=>setCorrection(current=>({...current,breakMinutes:event.target.value}))}/></label>
+        {selected.day.employeeEntries.length===1 && displayManagerHours(selected.day)>0 ? <button type="button" className="secondaryButton" disabled={correcting} onClick={()=>setCorrection(current=>({...current,hours:String(displayManagerHours(selected.day)),breakMinutes:selected.day.managerBreakMinutes ?? current.breakMinutes}))}>{correctionCopy.match}</button> : null}
         <label>{copy.projectLabel}<select required value={correction.projectId} disabled={correcting} onChange={event=>setCorrection(current=>({...current,projectId:event.target.value}))}>{!projects.some(project=>project.id===correction.projectId) ? <option value={correction.projectId}>{correction.projectName}</option>:null}{projects.map(project=><option key={project.id} value={project.id}>{project.name}</option>)}</select></label>
         {correctionError ? <p role="alert" className="statusNote is-error">{correctionError}</p>:null}
         <div className="managerTimesheetModalActions"><button type="button" className="secondaryButton" disabled={correcting} onClick={()=>setCorrection(null)}>{copy.cancel}</button><button type="submit" className="primaryButton" disabled={correcting}>{correcting?copy.saving:copy.save}</button></div>
