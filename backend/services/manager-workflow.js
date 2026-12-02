@@ -431,8 +431,15 @@ export async function updateSubmittedWorkEntryByManager(client, context, entryId
   });
   if (!existing || existing.companyId !== managerMembership.companyId) throw new Error('Work entry not found');
   if (existing.employeeMembershipId === managerMembership.id) throw new Error('Managers cannot review their own submission');
-  if (existing.status !== REVIEWABLE_STATUS || existing.weeklySubmission?.status !== REVIEWABLE_STATUS) {
+  const approvedCorrection = existing.status === 'APPROVED' && existing.weeklySubmission?.status === 'APPROVED';
+  if (!approvedCorrection && (existing.status !== REVIEWABLE_STATUS || existing.weeklySubmission?.status !== REVIEWABLE_STATUS)) {
     throw new Error('Work entry is not pending review');
+  }
+  if (approvedCorrection) {
+    const invoiced = await client.invoiceItem.count({
+      where: { workEntryId: existing.id, invoice: { is: { status: { not: 'CANCELLED' } } } },
+    });
+    if (invoiced) throw new Error('Approved hours are already included in an invoice. Cancel the invoice before editing them.');
   }
 
   const projectId = Object.prototype.hasOwnProperty.call(payload, 'projectId')
