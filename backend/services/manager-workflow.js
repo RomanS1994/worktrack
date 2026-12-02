@@ -489,7 +489,10 @@ export async function updateSubmittedWorkEntryByManager(client, context, entryId
   } else if (hasHours) {
     data.hours = normalizeHoursString(payload.hours);
     data.grossHours = null;
-    data.breakMinutes = 0;
+    const correctionBreak = Object.prototype.hasOwnProperty.call(payload, 'breakMinutes') ? Number(payload.breakMinutes) : 0;
+    if (!Number.isInteger(correctionBreak) || correctionBreak < 0 || Number(data.hours) * 60 + correctionBreak > 1440) throw new Error('Invalid break');
+    data.breakMinutes = correctionBreak;
+    if (correctionBreak) data.grossHours = (Number(data.hours) + correctionBreak / 60).toFixed(2);
     data.startTime = null;
     data.endTime = null;
   }
