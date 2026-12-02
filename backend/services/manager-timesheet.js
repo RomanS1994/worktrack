@@ -154,6 +154,7 @@ export async function getManagerTimesheet(client, context, { month, compact = fa
         workDate: true,
         hours: true,
         grossHours: true,
+        status: true,
         breakMinutes: true,
         projectId: true,
         project: { select: { name: true } },
@@ -198,7 +199,9 @@ export async function getManagerTimesheet(client, context, { month, compact = fa
       breakMinutes: null,
       projectIds: new Set(),
       projectNames: new Set(),
+      entries: [],
     };
+    current.entries.push({ id: entry.id, hours: Number(entry.hours), projectId: entry.projectId, projectName: entry.project?.name, status: entry.status });
     current.hours += Number(entry.hours || 0);
     const entryBreak = entry.breakMinutes == null ? defaultBreakMinutes : Number(entry.breakMinutes || 0);
     current.breakMinutes = Math.max(current.breakMinutes || 0, entryBreak);
@@ -303,6 +306,7 @@ export async function getManagerTimesheet(client, context, { month, compact = fa
         managerBreakMinutes,
         employeeProjects: employeeProjectNames,
         employeeProjectIds,
+        employeeEntries: employeeEntry?.entries || [],
         managerProjectId,
         note: managerEntry?.note || '',
       };
