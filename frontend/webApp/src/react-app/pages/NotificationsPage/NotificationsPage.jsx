@@ -24,6 +24,7 @@ const EMPLOYEE_NOTIFICATION_TYPES = new Set([
   'weekly_submission.approved',
   'weekly_submission.rejected',
   'weekly_submission.reopened',
+  'work_entry.hours_changed',
   'invoice.viewed',
   'invoice.paid',
 ]);
@@ -131,6 +132,16 @@ function localizeNotification(notification, t, language) {
       message: period
         ? t('notificationDynamic.reopenedMessage', { period })
         : t('notificationDynamic.reopenedFallback'),
+    };
+  }
+
+  if (type === 'work_entry.hours_changed') {
+    const match = String(notification.message || '').match(/for (\\d{4}-\\d{2}-\\d{2}) changed from (\\d+(?:\\.\\d+)?) h to (\\d+(?:\\.\\d+)?) h/i);
+    if (!match) return { title: notification.title, message: notification.message };
+    const [, date, before, after] = match;
+    return {
+      title: t('notificationDynamic.hoursChangedTitle', { date }),
+      message: t('notificationDynamic.hoursChangedMessage', { before, after }),
     };
   }
 
