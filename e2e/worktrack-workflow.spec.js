@@ -176,18 +176,14 @@ async function mockApi(page, state, role, unexpected) {
     if (method === 'GET' && path === '/manager/submissions') {
       return reply(route, { submissions: state.submission?.status === 'SUBMITTED' ? [submissionPayload(state)] : [] });
     }
-    if (method === 'GET' && path === '/manager/submissions/submission-1') return reply(route, { submission: submissionPayload(state) });
-    if (method === 'GET' && path === '/manager/timesheet') {
-      const month = url.searchParams.get('month') || '2026-08';
-      const daysInMonth = new Date(`${month}-01T00:00:00.000Z`);
-      const count = new Date(Date.UTC(daysInMonth.getUTCFullYear(), daysInMonth.getUTCMonth() + 1, 0)).getUTCDate();
-      const days = Array.from({ length: count }, (_, index) => {
-        const date = `${month}-${String(index + 1).padStart(2, '0')}`;
+    if (method === 'GET' && path === '/manager/submissions/submission-1') {
+      const submission = submissionPayload(state);
+      const timesheetDays = buildWeek(submission.weekStart).days.map(({ date }) => {
         const entries = state.entries.filter(entry => entry.workDate === date && entry.status === 'SUBMITTED');
         const employeeHours = entries.length ? entries.reduce((total, entry) => total + Number(entry.hours || 0), 0) : null;
         return {
           date,
-          day: index + 1,
+          day: Number(date.slice(-2)),
           status: employeeHours == null ? 'EMPTY' : 'MATCH',
           reasons: [],
           employeeHours,
@@ -201,12 +197,7 @@ async function mockApi(page, state, role, unexpected) {
           note: '',
         };
       });
-      return reply(route, {
-        month,
-        projects: [{ id: 'project-1', name: 'Test Project' }],
-        summary: { employees: 1, matched: state.entries.length, mismatches: 0, missing: 0, problems: 0 },
-        rows: [{ employeeId: 'employee-membership-1', name: 'Anna Employee', status: 'ACTIVE', employeeTotal: 8, managerTotal: 8, difference: 0, problems: 0, days }],
-      });
+      return reply(route, { submission: { ...submission, timesheetDays } });
     }
     if (method === 'POST' && path === '/manager/submissions/submission-1/approve') {
       state.entries = state.entries.map(entry => ({ ...entry, status: 'APPROVED' }));

@@ -6,7 +6,7 @@ import { deleteManagerEmployee, restoreDeletedManagerEmployee } from '../../serv
 import { getManagerEmployees } from '../../services/manager-employees.js';
 import { resetEmployeePassword } from '../../services/employee-password-reset.js';
 import { getManagerPayroll } from '../../services/manager-payroll.js';
-import { getManagerTimesheet, upsertManagerTimesheetBulk, upsertManagerTimesheetCell } from '../../services/manager-timesheet.js';
+import { getApprovalTimesheetDays, getManagerTimesheet, upsertManagerTimesheetBulk, upsertManagerTimesheetCell } from '../../services/manager-timesheet.js';
 import {
   createManagerEmployee,
   getManagerSubmissionById,
@@ -45,7 +45,7 @@ function eachDate(startValue, endValue) {
   return result;
 }
 
-async function enrichSubmissionHours(client, context, submissions) {
+async function enrichSubmissionHours(client, context, submissions, { includeTimesheetDays = false } = {}) {
   const list = Array.isArray(submissions) ? submissions : [submissions].filter(Boolean);
   if (!list.length) return list;
 
@@ -102,7 +102,7 @@ async function enrichSubmissionHours(client, context, submissions) {
     managerEntries.map(entry => [`${entry.employeeMembershipId}:${isoDate(entry.workDate)}`, entry])
   );
 
-  return list.map(submission => {
+  const enriched = list.map(submission => {
     const sourceEntries = (submission.entries || []).map(entry => {
       const stored = storedById.get(entry.id);
       return {
@@ -204,6 +204,16 @@ async function enrichSubmissionHours(client, context, submissions) {
       },
     };
   });
+
+  if (!includeTimesheetDays) return enriched;
+
+  return Promise.all(enriched.map(async submission => ({
+    ...submission,
+    timesheetDays: await getApprovalTimesheetDays(client, context, submission, {
+      breakMinutes: rules.breakMinutes,
+      managerEntries,
+    }),
+  })));
 }
 
 export async function handleManagerRoutes(request, response, { pathName, url }) {
@@ -445,7 +455,7 @@ export async function handleManagerRoutes(request, response, { pathName, url }) 
     const context = await requireManager(request, response); if (!context) return true;
     const submission = await runStoreRead({ prisma: async client => {
       const raw = await getManagerSubmissionById(client, context, submissionMatch[1]);
-      const [enriched] = await enrichSubmissionHours(client, context, raw);
+      const [enriched] = await enrichSubmissionHours(client, context, raw, { includeTimesheetDays: true });
       return enriched;
     } });
     sendJson(response, 200, { submission }); return true;

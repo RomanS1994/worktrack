@@ -7,7 +7,7 @@ import { loadEnvFile } from './config/load-env.js';
 import { assertRuntimeEnv } from './config/runtime-env.js';
 import { bindRequestContext, handleCors } from './lib/http.js';
 import { sendHttpError } from './lib/errors.js';
-import { attachRequestDiagnostics } from './lib/request-diagnostics.js';
+import { attachRequestDiagnostics, recordRequestHandlerStart } from './lib/request-diagnostics.js';
 import { routeRequest } from './routes/index.js';
 
 const serverDir = path.dirname(fileURLToPath(import.meta.url));
@@ -32,6 +32,7 @@ const server = http.createServer(async (request, response) => {
     if (handleCors(request, response)) return;
     if (!requireApiKey(request, response)) return;
 
+    recordRequestHandlerStart(response);
     await routeRequest(request, response);
   } catch (error) {
     sendHttpError(response, error);

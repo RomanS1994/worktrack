@@ -105,6 +105,27 @@ function rateSnapshot(employee) {
   };
 }
 
+const WORK_ENTRY_SELECT = {
+  id: true,
+  employeeMembershipId: true,
+  weeklySubmissionId: true,
+  workDate: true,
+  hours: true,
+  status: true,
+  breakMinutes: true,
+  projectId: true,
+  project: { select: { name: true } },
+};
+
+const MANAGER_ENTRY_SELECT = {
+  employeeMembershipId: true,
+  workDate: true,
+  hours: true,
+  breakMinutes: true,
+  projectId: true,
+  note: true,
+};
+
 function preferSubmittedEntries(entries) {
   const groups = new Map();
 
@@ -122,6 +143,117 @@ function preferSubmittedEntries(entries) {
   }
 
   return result;
+}
+
+function indexTimesheetDays(workEntries, managerEntries, defaultBreakMinutes) {
+  const employeeDayMap = new Map();
+  for (const entry of preferSubmittedEntries(workEntries)) {
+    const date = isoDate(entry.workDate);
+    const key = `${entry.employeeMembershipId}:${date}`;
+    const current = employeeDayMap.get(key) || {
+      hours: 0,
+      breakMinutes: null,
+      projectIds: new Set(),
+      projectNames: new Set(),
+      entries: [],
+    };
+    current.entries.push({ id: entry.id, hours: Number(entry.hours), breakMinutes: entry.breakMinutes ?? defaultBreakMinutes, projectId: entry.projectId, projectName: entry.project?.name, status: entry.status });
+    current.hours += Number(entry.hours || 0);
+    const entryBreak = entry.breakMinutes == null ? defaultBreakMinutes : Number(entry.breakMinutes || 0);
+    current.breakMinutes = Math.max(current.breakMinutes || 0, entryBreak);
+    if (entry.projectId) current.projectIds.add(entry.projectId);
+    if (entry.project?.name) current.projectNames.add(entry.project.name);
+    employeeDayMap.set(key, current);
+  }
+
+  const managerDayMap = new Map(
+    managerEntries.map(entry => [`${entry.employeeMembershipId}:${isoDate(entry.workDate)}`, entry])
+  );
+
+  return { employeeDayMap, managerDayMap };
+}
+
+function compareTimesheetDay(date, day, employeeEntry, managerEntry) {
+  const employeeHours = employeeEntry ? round2(employeeEntry.hours) : null;
+  const managerHours = managerEntry?.hours == null ? null : round2(managerEntry.hours);
+  const employeeBreakMinutes = employeeEntry ? employeeEntry.breakMinutes : null;
+  const managerBreakMinutes = managerEntry?.breakMinutes == null ? null : Number(managerEntry.breakMinutes);
+  const employeeNetHours = employeeHours;
+  const managerNetHoursValue = managerNetHours(managerHours);
+  const employeeProjectIds = employeeEntry ? [...employeeEntry.projectIds] : [];
+  const employeeProjectNames = employeeEntry ? [...employeeEntry.projectNames] : [];
+  const managerProjectId = managerEntry?.projectId || null;
+
+  let status = 'EMPTY';
+  const reasons = [];
+  if (employeeHours == null && managerHours == null) {
+    status = 'EMPTY';
+  } else if (employeeHours == null) {
+    status = 'MISSING_EMPLOYEE';
+    reasons.push('missingEmployee');
+  } else if (managerHours == null) {
+    status = 'MISSING_MANAGER';
+    reasons.push('missingManager');
+  } else {
+    if (!sameNumber(employeeNetHours, managerNetHoursValue)) reasons.push('hours');
+    if (managerBreakMinutes != null && employeeBreakMinutes != null && managerBreakMinutes !== employeeBreakMinutes) reasons.push('break');
+    if (managerProjectId && (employeeProjectIds.length !== 1 || employeeProjectIds[0] !== managerProjectId)) reasons.push('project');
+    status = reasons.length ? 'MISMATCH' : 'MATCH';
+  }
+
+  return {
+    date,
+    day,
+    isCurrentMonth: true,
+    status,
+    reasons,
+    employeeHours,
+    employeeNetHours,
+    managerHours,
+    managerNetHours: managerNetHoursValue,
+    difference: employeeHours == null || managerHours == null ? null : round2(managerHours - employeeHours),
+    netDifference: employeeNetHours == null || managerNetHoursValue == null ? null : round2(managerNetHoursValue - employeeNetHours),
+    employeeBreakMinutes,
+    managerBreakMinutes,
+    employeeProjects: employeeProjectNames,
+    employeeProjectIds,
+    employeeEntries: employeeEntry?.entries || [],
+    managerProjectId,
+    note: managerEntry?.note || '',
+  };
+}
+
+export async function getApprovalTimesheetDays(client, context, submission, { breakMinutes, managerEntries }) {
+  const { employeeMembershipId, weekStart, weekEnd } = submission;
+  const { date: start } = parseDate(weekStart);
+  const { date: end } = parseDate(weekEnd);
+  const companyId = context.activeMembership.companyId;
+  const employee = await client.companyMembership.findFirst({
+    where: {
+      id: employeeMembershipId,
+      companyId,
+      status: 'ACTIVE',
+      deletedAt: null,
+      user: { is: { deletedAt: null } },
+    },
+    select: { id: true },
+  });
+  if (!employee) return [];
+
+  const where = { companyId, employeeMembershipId, workDate: { gte: start, lt: addDays(end, 1) } };
+  const workEntries = await client.workEntry.findMany({
+    where: { ...where, status: { in: ['SUBMITTED', 'APPROVED'] } },
+    select: WORK_ENTRY_SELECT,
+  });
+  const { employeeDayMap, managerDayMap } = indexTimesheetDays(workEntries, managerEntries, breakMinutes);
+  const days = [];
+  for (let cursor = start; cursor <= end; cursor = addDays(cursor, 1)) {
+    const date = isoDate(cursor);
+    const key = `${employeeMembershipId}:${date}`;
+    const day = compareTimesheetDay(date, cursor.getUTCDate(), employeeDayMap.get(key), managerDayMap.get(key));
+    if (shouldKeepCompactDay(day)) days.push(day);
+  }
+  return days;
 }
 
 export async function getManagerTimesheet(client, context, { month, compact = false } = {}) {
@@ -147,18 +279,7 @@ export async function getManagerTimesheet(client, context, { month, compact = fa
         status: { in: ['SUBMITTED', 'APPROVED'] },
         workDate: { gte: period.start, lt: period.end },
       },
-      select: {
-        id: true,
-        employeeMembershipId: true,
-        weeklySubmissionId: true,
-        workDate: true,
-        hours: true,
-        grossHours: true,
-        status: true,
-        breakMinutes: true,
-        projectId: true,
-        project: { select: { name: true } },
-      },
+      select: WORK_ENTRY_SELECT,
     }),
     client.project.findMany({
       where: { companyId, isActive: true },
@@ -167,15 +288,7 @@ export async function getManagerTimesheet(client, context, { month, compact = fa
     }),
     client.managerTimesheetEntry.findMany({
       where: { companyId, workDate: { gte: period.start, lt: period.end } },
-      select: {
-        id: true,
-        employeeMembershipId: true,
-        workDate: true,
-        hours: true,
-        breakMinutes: true,
-        projectId: true,
-        note: true,
-      },
+      select: MANAGER_ENTRY_SELECT,
     }),
     client.company.findUnique({
       where: { id: companyId },
@@ -185,34 +298,10 @@ export async function getManagerTimesheet(client, context, { month, compact = fa
 
   const activeEmployeeIds = new Set(employees.map(employee => employee.id));
   const defaultBreakMinutes = Number(company?.breakMinutes || 0);
-  const visibleWorkEntries = preferSubmittedEntries(
-    workEntries.filter(entry => activeEmployeeIds.has(entry.employeeMembershipId))
-  );
+  const visibleWorkEntries = workEntries.filter(entry => activeEmployeeIds.has(entry.employeeMembershipId));
   const visibleManagerEntries = managerEntries.filter(entry => activeEmployeeIds.has(entry.employeeMembershipId));
 
-  const employeeDayMap = new Map();
-  for (const entry of visibleWorkEntries) {
-    const date = isoDate(entry.workDate);
-    const key = `${entry.employeeMembershipId}:${date}`;
-    const current = employeeDayMap.get(key) || {
-      hours: 0,
-      breakMinutes: null,
-      projectIds: new Set(),
-      projectNames: new Set(),
-      entries: [],
-    };
-    current.entries.push({ id: entry.id, hours: Number(entry.hours), breakMinutes: entry.breakMinutes ?? defaultBreakMinutes, projectId: entry.projectId, projectName: entry.project?.name, status: entry.status });
-    current.hours += Number(entry.hours || 0);
-    const entryBreak = entry.breakMinutes == null ? defaultBreakMinutes : Number(entry.breakMinutes || 0);
-    current.breakMinutes = Math.max(current.breakMinutes || 0, entryBreak);
-    if (entry.projectId) current.projectIds.add(entry.projectId);
-    if (entry.project?.name) current.projectNames.add(entry.project.name);
-    employeeDayMap.set(key, current);
-  }
-
-  const managerDayMap = new Map(
-    visibleManagerEntries.map(entry => [`${entry.employeeMembershipId}:${isoDate(entry.workDate)}`, entry])
-  );
+  const { employeeDayMap, managerDayMap } = indexTimesheetDays(visibleWorkEntries, visibleManagerEntries, defaultBreakMinutes);
 
   let matched = 0;
   let mismatches = 0;
@@ -224,7 +313,7 @@ export async function getManagerTimesheet(client, context, { month, compact = fa
     let problems = 0;
 
     const days = calendarDays.map(calendarDay => {
-      const { date: dayDate, dateKey: date, day, isCurrentMonth } = calendarDay;
+      const { dateKey: date, day, isCurrentMonth } = calendarDay;
       if (!isCurrentMonth) {
         return {
           date,
@@ -250,36 +339,10 @@ export async function getManagerTimesheet(client, context, { month, compact = fa
       const key = `${employee.id}:${date}`;
       const employeeEntry = employeeDayMap.get(key);
       const managerEntry = managerDayMap.get(key);
-      const employeeHours = employeeEntry ? round2(employeeEntry.hours) : null;
-      const managerHours = managerEntry?.hours == null ? null : round2(managerEntry.hours);
-      const employeeBreakMinutes = employeeEntry ? employeeEntry.breakMinutes : null;
-      const managerBreakMinutes = managerEntry?.breakMinutes == null ? null : Number(managerEntry.breakMinutes);
-      const employeeNetHours = employeeHours;
-      const managerNetHoursValue = managerNetHours(managerHours);
-      const employeeProjectIds = employeeEntry ? [...employeeEntry.projectIds] : [];
-      const employeeProjectNames = employeeEntry ? [...employeeEntry.projectNames] : [];
-      const managerProjectId = managerEntry?.projectId || null;
-
+      const comparison = compareTimesheetDay(date, day, employeeEntry, managerEntry);
+      const { status, employeeHours, managerHours } = comparison;
       employeeTotal += employeeHours || 0;
       managerTotal += managerHours || 0;
-
-      let status = 'EMPTY';
-      const reasons = [];
-      if (employeeHours == null && managerHours == null) {
-        status = 'EMPTY';
-      } else if (employeeHours == null) {
-        status = 'MISSING_EMPLOYEE';
-        reasons.push('missingEmployee');
-      } else if (managerHours == null) {
-        status = 'MISSING_MANAGER';
-        reasons.push('missingManager');
-      } else {
-        if (!sameNumber(employeeNetHours, managerNetHoursValue)) reasons.push('hours');
-        if (managerBreakMinutes != null && employeeBreakMinutes != null && managerBreakMinutes !== employeeBreakMinutes) reasons.push('break');
-        if (managerProjectId && (employeeProjectIds.length !== 1 || employeeProjectIds[0] !== managerProjectId)) reasons.push('project');
-        status = reasons.length ? 'MISMATCH' : 'MATCH';
-      }
-
       if (status === 'MATCH') matched += 1;
       if (status === 'MISMATCH') {
         mismatches += 1;
@@ -290,26 +353,7 @@ export async function getManagerTimesheet(client, context, { month, compact = fa
         problems += 1;
       }
 
-      return {
-        date,
-        day,
-        isCurrentMonth: true,
-        status,
-        reasons,
-        employeeHours,
-        employeeNetHours,
-        managerHours,
-        managerNetHours: managerNetHoursValue,
-        difference: employeeHours == null || managerHours == null ? null : round2(managerHours - employeeHours),
-        netDifference: employeeNetHours == null || managerNetHoursValue == null ? null : round2(managerNetHoursValue - employeeNetHours),
-        employeeBreakMinutes,
-        managerBreakMinutes,
-        employeeProjects: employeeProjectNames,
-        employeeProjectIds,
-        employeeEntries: employeeEntry?.entries || [],
-        managerProjectId,
-        note: managerEntry?.note || '',
-      };
+      return comparison;
     });
 
     return {
@@ -354,17 +398,14 @@ export async function getManagerTimesheet(client, context, { month, compact = fa
   };
 }
 
-export async function upsertManagerTimesheetCell(client, context, employeeMembershipId, body) {
-  const manager = context.activeMembership || context.membership || context;
-  const companyId = manager.companyId;
-  const { raw: date, date: workDate } = parseDate(body?.date);
+const TIMESHEET_RATES_SELECT = {
+  id: true,
+  hourlyRateCzk: true,
+  customerRateCzk: true,
+  rateHistory: true,
+};
 
-  const employee = await client.companyMembership.findFirst({
-    where: { id: employeeMembershipId, companyId, status: 'ACTIVE', deletedAt: null },
-    select: { id: true, hourlyRateCzk: true, customerRateCzk: true, rateHistory:true },
-  });
-  if (!employee) throw new Error('Employee not found');
-
+function parseTimesheetValues(body) {
   const hasHoursInput = body?.hours !== '' && body?.hours != null;
   const hours = hasHoursInput ? toNumber(body.hours) : null;
   if (hasHoursInput && hours == null) throw new Error('Invalid hours');
@@ -374,7 +415,27 @@ export async function upsertManagerTimesheetCell(client, context, employeeMember
   const projectId = body?.projectId ? String(body.projectId) : null;
   const note = String(body?.note || '').trim().slice(0, 500) || null;
 
-  if (hours == null && breakMinutes == null && !projectId && !note) {
+  return { hours, breakMinutes, projectId, note };
+}
+
+function isEmptyTimesheetCell({ hours, breakMinutes, projectId, note }) {
+  return hours == null && breakMinutes == null && !projectId && !note;
+}
+
+export async function upsertManagerTimesheetCell(client, context, employeeMembershipId, body) {
+  const manager = context.activeMembership || context.membership || context;
+  const companyId = manager.companyId;
+  const { raw: date, date: workDate } = parseDate(body?.date);
+
+  const employee = await client.companyMembership.findFirst({
+    where: { id: employeeMembershipId, companyId, status: 'ACTIVE', deletedAt: null },
+    select: TIMESHEET_RATES_SELECT,
+  });
+  if (!employee) throw new Error('Employee not found');
+
+  const values = parseTimesheetValues(body);
+  const { hours, breakMinutes, projectId, note } = values;
+  if (isEmptyTimesheetCell(values)) {
     const existing = await client.managerTimesheetEntry.findUnique({
       where: { employeeMembershipId_workDate: { employeeMembershipId, workDate } },
       select: { id: true, companyId: true },
@@ -443,17 +504,97 @@ export async function upsertManagerTimesheetBulk(client, context, entries) {
   if (!Array.isArray(entries) || entries.length < 1 || entries.length > 500) {
     throw new Error('Invalid bulk timesheet entries');
   }
-  const keys = new Set();
-  for (const entry of entries) {
+  const seen = new Set();
+  const cells = entries.map(entry => {
     const key = `${entry?.employeeId || ''}:${entry?.date || ''}`;
-    if (!entry?.employeeId || !/^\d{4}-\d{2}-\d{2}$/.test(String(entry?.date || '')) || keys.has(key)) {
+    if (!entry?.employeeId || !/^\d{4}-\d{2}-\d{2}$/.test(String(entry?.date || '')) || seen.has(key)) {
       throw new Error('Invalid or duplicate bulk timesheet entry');
     }
-    keys.add(key);
+    seen.add(key);
+    return { ...entry, workDate: parseDate(entry.date).raw };
+  });
+
+  const manager = context.activeMembership || context.membership || context;
+  const companyId = manager.companyId;
+  const employeeIds = [...new Set(cells.map(cell => cell.employeeId))];
+  const employees = await client.companyMembership.findMany({
+    where: { id: { in: employeeIds }, companyId, status: 'ACTIVE', deletedAt: null },
+    select: TIMESHEET_RATES_SELECT,
+  });
+  const employeesById = new Map(employees.map(employee => [employee.id, employee]));
+  const deletions = [];
+  const writes = [];
+  for (const cell of cells) {
+    const employee = employeesById.get(cell.employeeId);
+    if (!employee) throw new Error('Employee not found');
+    const values = parseTimesheetValues(cell);
+    const key = { employeeId: cell.employeeId, workDate: cell.workDate };
+    if (isEmptyTimesheetCell(values)) {
+      deletions.push(key);
+    } else {
+      writes.push({ id: randomUUID(), ...key, ...values, ...ratesForDate(employee, cell.workDate) });
+    }
   }
-  const results = [];
-  for (const entry of entries) {
-    results.push(await upsertManagerTimesheetCell(client, context, entry.employeeId, entry));
+
+  const projectIds = [...new Set(writes.map(cell => cell.projectId).filter(Boolean))];
+  if (projectIds.length) {
+    const projects = await client.project.findMany({
+      where: { id: { in: projectIds }, companyId },
+      select: { id: true },
+    });
+    const existingProjects = new Set(projects.map(project => project.id));
+    if (projectIds.some(id => !existingProjects.has(id))) throw new Error('Project not found');
   }
-  return { saved: results.length };
+
+  // The caller supplies one transaction. Lock existing keys in a consistent
+  // order before either write so overlapping mixed batches acquire the same locks.
+  const keys = cells.map(cell => ({ employeeId: cell.employeeId, workDate: cell.workDate }));
+  await client.$queryRaw`
+    SELECT entry.id
+      FROM manager_timesheet_entries AS entry
+      JOIN jsonb_to_recordset(${JSON.stringify(keys)}::jsonb) AS cell("employeeId" text, "workDate" date)
+        ON entry."employeeMembershipId" = cell."employeeId" AND entry."workDate" = cell."workDate"
+     WHERE entry."companyId" = ${companyId}
+     ORDER BY entry."employeeMembershipId", entry."workDate"
+       FOR UPDATE OF entry
+  `;
+
+  if (writes.length) {
+    const written = await client.$executeRaw`
+      INSERT INTO manager_timesheet_entries AS entry (
+        id, "companyId", "employeeMembershipId", "managerMembershipId", "workDate",
+        hours, "breakMinutes", "projectId", note, "hourlyRateCzk", "customerRateCzk", "updatedAt"
+      )
+      SELECT cell.id, ${companyId}, cell."employeeId", ${manager.id}, cell."workDate",
+             cell.hours, cell."breakMinutes", cell."projectId", cell.note,
+             cell."hourlyRateCzk", cell."customerRateCzk", statement_timestamp() AT TIME ZONE 'UTC'
+        FROM jsonb_to_recordset(${JSON.stringify(writes)}::jsonb) AS cell(
+          id text, "employeeId" text, "workDate" date, hours numeric,
+          "breakMinutes" integer, "projectId" text, note text, "hourlyRateCzk" numeric, "customerRateCzk" numeric
+        )
+       ORDER BY cell."employeeId", cell."workDate"
+      ON CONFLICT ("employeeMembershipId", "workDate") DO UPDATE SET
+        "managerMembershipId" = EXCLUDED."managerMembershipId",
+        hours = EXCLUDED.hours,
+        "breakMinutes" = EXCLUDED."breakMinutes",
+        "projectId" = EXCLUDED."projectId",
+        note = EXCLUDED.note,
+        "hourlyRateCzk" = COALESCE(entry."hourlyRateCzk", EXCLUDED."hourlyRateCzk"),
+        "customerRateCzk" = COALESCE(entry."customerRateCzk", EXCLUDED."customerRateCzk"),
+        "updatedAt" = clock_timestamp() AT TIME ZONE 'UTC'
+      WHERE entry."companyId" = EXCLUDED."companyId"
+    `;
+    if (written !== writes.length) throw new Error('Timesheet entry belongs to another company');
+  }
+
+  if (deletions.length) {
+    await client.$executeRaw`
+      DELETE FROM manager_timesheet_entries AS entry
+       USING jsonb_to_recordset(${JSON.stringify(deletions)}::jsonb) AS cell("employeeId" text, "workDate" date)
+       WHERE entry."companyId" = ${companyId}
+         AND entry."employeeMembershipId" = cell."employeeId"
+         AND entry."workDate" = cell."workDate"
+    `;
+  }
+  return { saved: cells.length };
 }

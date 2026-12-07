@@ -1,3 +1,5 @@
+import { recordRequestStreamReady } from '../lib/request-diagnostics.js';
+
 const companyStreams = new Map();
 
 function getCompanyMap(companyId) {
@@ -48,6 +50,7 @@ export function subscribeToCompanyChat(request, response, companyId, membershipI
   memberStreams.add(response);
 
   response.write(`event: ready\ndata: ${JSON.stringify({ ok: true })}\n\n`);
+  recordRequestStreamReady(response);
   broadcastPresence(companyId);
 
   const heartbeat = setInterval(() => {

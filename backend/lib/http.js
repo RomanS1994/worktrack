@@ -1,3 +1,5 @@
+import { recordRequestResponse, startRequestPhase } from './request-diagnostics.js';
+
 const REQUEST_CONTEXT = Symbol('requestContext');
 
 const ERROR_CODE_BY_MESSAGE = new Map([
@@ -127,7 +129,11 @@ export function handleCors(request, response) {
 export function sendJson(response, statusCode, payload) {
   setCorsHeaders(response);
   response.writeHead(statusCode, { 'Content-Type': 'application/json' });
-  response.end(JSON.stringify(payload));
+  const endSerialization = startRequestPhase(response, 'serializationMs');
+  const body = JSON.stringify(payload);
+  endSerialization?.();
+  recordRequestResponse(response, body);
+  response.end(body);
 }
 
 export function sendPdf(response, statusCode, buffer, fileName) {
@@ -149,6 +155,7 @@ export function sendBuffer(
     'Content-Disposition': `attachment; filename=\"${fileName}\"`,
     'Content-Length': buffer.length,
   });
+  recordRequestResponse(response, buffer);
   response.end(buffer);
 }
 

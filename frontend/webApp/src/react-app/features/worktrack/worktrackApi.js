@@ -1,5 +1,5 @@
 import { baseApi } from '@shared/app/api/baseApi.js';
-import { INVOICE_AFFECTING_TAGS, MANAGER_REVIEW_TAGS, WORK_TOTAL_TAGS, withSubmission, withWorkEntry } from './cacheTags.js';
+import { INVOICE_AFFECTING_TAGS, MANAGER_REVIEW_TAGS, WORK_TOTAL_TAGS, approvalComparisonTags, submissionComparisonTags, withSubmission, withWorkEntry } from './cacheTags.js';
 
 export const worktrackApi = baseApi.injectEndpoints({
   endpoints: builder => ({
@@ -43,8 +43,21 @@ export const worktrackApi = baseApi.injectEndpoints({
     deleteManagerEmployee: builder.mutation({ query:employeeId=>({url:`/manager/employees/${employeeId}`,method:'DELETE'}), invalidatesTags:(_r,_e,employeeId)=>[{type:'Employees',id:'LIST'},{type:'Employees',id:employeeId},{type:'Me',id:'CURRENT'},{type:'WeeklySubmissions',id:'LIST'},...WORK_TOTAL_TAGS,'InvoicePreview'] }),
     resetManagerEmployeePassword: builder.mutation({ query:({employeeId,temporaryPassword})=>({url:`/manager/employees/${employeeId}/reset-password`,method:'POST',body:{temporaryPassword}}) }),
     getManagerSubmissions: builder.query({ query:(query={})=>({url:'/manager/submissions',params:query}), providesTags:result=>[{type:'WeeklySubmissions',id:'LIST'},...(Array.isArray(result?.submissions)?result.submissions:[]).map(submission=>({type:'WeeklySubmissions',id:submission.id}))] }),
-    getManagerSubmission: builder.query({ query:submissionId=>`/manager/submissions/${submissionId}`, providesTags:(_r,_e,submissionId)=>[{type:'WeeklySubmissions',id:submissionId}] }),
-    updateManagerWorkEntry: builder.mutation({ query:({entryId,...body})=>({url:`/manager/work-entries/${entryId}`,method:'PATCH',body}), invalidatesTags:result=>withSubmission(result?.entry?.weeklySubmissionId) }),
+    getManagerSubmission: builder.query({
+      query: submissionId => `/manager/submissions/${submissionId}`,
+      providesTags: (result, _error, submissionId) => [
+        { type: 'WeeklySubmissions', id: submissionId },
+        { type: 'Company', id: 'WORK_RULES' },
+        ...submissionComparisonTags(result?.submission),
+      ],
+    }),
+    updateManagerWorkEntry: builder.mutation({
+      query: ({ entryId, ...body }) => ({ url: `/manager/work-entries/${entryId}`, method: 'PATCH', body }),
+      invalidatesTags: result => result?.entry ? [
+        ...withSubmission(result.entry.weeklySubmissionId),
+        ...approvalComparisonTags([{ employeeId: result.entry.employeeMembershipId, date: result.entry.workDate }]),
+      ] : [],
+    }),
     deleteManagerWorkEntry: builder.mutation({ query:entryId=>({url:`/manager/work-entries/${entryId}`,method:'DELETE'}), invalidatesTags:result=>withSubmission(result?.submissionId) }),
     clearManagerSubmission: builder.mutation({ query:submissionId=>({url:`/manager/submissions/${submissionId}/clear`,method:'DELETE'}), invalidatesTags:MANAGER_REVIEW_TAGS }),
     approveSubmission: builder.mutation({ query:submissionId=>({url:`/manager/submissions/${submissionId}/approve`,method:'POST'}), invalidatesTags:(_r,_e,submissionId)=>withSubmission(submissionId,{notifications:true}) }),

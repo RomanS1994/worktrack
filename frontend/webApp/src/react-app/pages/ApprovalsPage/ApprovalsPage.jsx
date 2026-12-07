@@ -5,7 +5,6 @@ import { getApiErrorMessage } from '@shared/app/api/getApiErrorMessage.js';
 import { RequestLoadingState } from '@shared/app/components/RequestLoader/RequestLoader.jsx';
 import { SvgIcon } from '@shared/app/components/SvgIcon/SvgIcon.jsx';
 import { useI18n } from '@shared/app/i18n/useI18n.js';
-import { useGetManagerTimesheetQuery } from '../../features/worktrack/managerTimesheetApi.js';
 import {
   useApproveSubmissionMutation,
   useClearManagerSubmissionMutation,
@@ -143,18 +142,13 @@ export function ApprovalsPage() {
   const [earlyApproveOpen, setEarlyApproveOpen] = useState(false);
   const selectedFromList = submissions.find(submission => submission.id === selectedId);
   const detailQuery = useGetManagerSubmissionQuery(selectedId, { skip: !selectedId || Boolean(error) });
-  const detail = detailQuery.data?.submission || selectedFromList || null;
+  const selectedDetail = detailQuery.currentData?.submission;
+  const detail = selectedDetail || selectedFromList || null;
   const projectsQuery = useGetProjectsQuery();
   const projects = useMemo(
     () => (projectsQuery.data?.projects || []).filter(project => project.isActive),
     [projectsQuery.data],
   );
-  const startMonth = detail?.weekStart?.slice(0, 7) || '';
-  const endMonth = detail?.weekEnd?.slice(0, 7) || '';
-  const startTimesheetQuery = useGetManagerTimesheetQuery(startMonth, { skip: !startMonth });
-  const endTimesheetQuery = useGetManagerTimesheetQuery(endMonth, {
-    skip: !endMonth || endMonth === startMonth,
-  });
   const [approveSubmission, approveState] = useApproveSubmissionMutation();
   const [rejectSubmission, rejectState] = useRejectSubmissionMutation();
   const [updateManagerEntry, updateState] = useUpdateManagerWorkEntryMutation();
@@ -165,41 +159,17 @@ export function ApprovalsPage() {
   const pendingHours = submissions.reduce((total, submission) => total + Number(submission.summary?.totalHours || 0), 0);
   const hasQueue = !isLoading && !error;
 
-  const timesheetPayloads = useMemo(() => {
-    const payloads = [];
-    if (startTimesheetQuery.data) payloads.push(startTimesheetQuery.data);
-    if (endMonth !== startMonth && endTimesheetQuery.data) payloads.push(endTimesheetQuery.data);
-    return payloads;
-  }, [endMonth, endTimesheetQuery.data, startMonth, startTimesheetQuery.data]);
-  const timesheetReady = Boolean(
-    detail &&
-    startTimesheetQuery.data &&
-    (endMonth === startMonth || endTimesheetQuery.data),
-  );
-  const timesheetLoading = Boolean(detail) && (
-    startTimesheetQuery.isLoading ||
-    (endMonth !== startMonth && endTimesheetQuery.isLoading)
-  );
-  const timesheetError = startTimesheetQuery.error || (endMonth !== startMonth ? endTimesheetQuery.error : null);
-  const timesheetDays = useMemo(() => {
-    if (!detail) return [];
-    return timesheetPayloads.flatMap(payload => {
-      const row = (payload.rows || []).find(item => item.employeeId === detail.employeeMembershipId);
-      return row?.days || [];
-    });
-  }, [detail, timesheetPayloads]);
+  const timesheetDays = selectedDetail?.timesheetDays;
+  const timesheetReady = Array.isArray(timesheetDays);
+  const timesheetLoading = Boolean(detail && !timesheetReady && detailQuery.isFetching);
+  const timesheetError = Boolean(selectedDetail && !timesheetReady);
   const timesheetDayMap = useMemo(
-    () => new Map(timesheetDays.map(day => [day.date, day])),
-    [timesheetDays],
+    () => new Map(timesheetReady ? timesheetDays.map(day => [day.date, day]) : []),
+    [timesheetDays, timesheetReady],
   );
   const mismatchDays = useMemo(() => {
-    if (!detail || !timesheetReady) return [];
-    return timesheetDays.filter(day => (
-      day.date >= detail.weekStart &&
-      day.date <= detail.weekEnd &&
-      PROBLEM_STATUSES.has(day.status)
-    ));
-  }, [detail, timesheetDays, timesheetReady]);
+    return timesheetReady ? timesheetDays.filter(day => PROBLEM_STATUSES.has(day.status)) : [];
+  }, [timesheetDays, timesheetReady]);
   const entriesByDate = useMemo(() => {
     const map = new Map();
     sortEntries(detail?.entries || []).forEach(entry => {

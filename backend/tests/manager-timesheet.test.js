@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-import { getManagerTimesheet, upsertManagerTimesheetCell } from '../services/manager-timesheet.js';
+import { getApprovalTimesheetDays, getManagerTimesheet, upsertManagerTimesheetCell } from '../services/manager-timesheet.js';
 
 function context() {
   return {
@@ -92,6 +92,52 @@ function managerEntry(overrides = {}) {
 function dayFor(payload, date = '2026-08-10') {
   return payload.rows[0]?.days.find(day => day.date === date);
 }
+
+test('approval comparison matches compact monthly results across a month boundary', async () => {
+  const firstDay = new Date('2026-08-31T00:00:00.000Z');
+  const secondDay = new Date('2026-09-01T00:00:00.000Z');
+  const lastDay = new Date('2026-09-02T00:00:00.000Z');
+  const managerEntries = [
+    managerEntry({ workDate: firstDay, breakMinutes: 0 }),
+    managerEntry({ workDate: lastDay, hours: 0 }),
+  ];
+  const client = readClient({
+    breakMinutes: 30,
+    workEntries: [
+      workEntry({ workDate: firstDay, breakMinutes: null, hours: 6 }),
+      workEntry({ id: 'legacy', workDate: firstDay, weeklySubmissionId: null, hours: 9, status: 'APPROVED' }),
+      workEntry({ id: 'another-project', workDate: firstDay, projectId: 'project-b', hours: 1 }),
+      workEntry({ id: 'second-day', workDate: secondDay }),
+    ],
+    managerEntries,
+  });
+  const months = await Promise.all(['2026-08', '2026-09'].map(month =>
+    getManagerTimesheet(client, context(), { month, compact: true })
+  ));
+  const expected = months.flatMap(month => month.rows[0].days);
+  client.companyMembership.findFirst = async ({ where }) => {
+    assert.equal(where.id, 'employee-1');
+    assert.equal(where.companyId, 'company-1');
+    assert.equal(where.status, 'ACTIVE');
+    return { id: where.id };
+  };
+  const scopedRead = read => async args => {
+    assert.equal(args.where.employeeMembershipId, 'employee-1');
+    assert.equal(args.where.companyId, 'company-1');
+    assert.deepEqual(args.where.workDate, { gte: firstDay, lt: new Date('2026-09-03T00:00:00.000Z') });
+    return read(args);
+  };
+  client.workEntry.findMany = scopedRead(client.workEntry.findMany);
+
+  const days = await getApprovalTimesheetDays(client, context(), {
+    employeeMembershipId: 'employee-1', weekStart: '2026-08-31', weekEnd: '2026-09-02',
+  }, { breakMinutes: 30, managerEntries });
+
+  assert.deepEqual(days, expected);
+  assert.deepEqual(days.map(day => day.status), ['MISMATCH', 'MISSING_MANAGER', 'MISSING_EMPLOYEE']);
+  assert.deepEqual(days[0].reasons, ['hours', 'break', 'project']);
+  assert.equal(days[2].managerHours, 0);
+});
 
 test('manager timesheet preserves submitted net hours instead of deducting lunch again', async () => {
   const payload = await getManagerTimesheet(
