@@ -9,6 +9,7 @@ import { bindRequestContext, handleCors } from './lib/http.js';
 import { sendHttpError } from './lib/errors.js';
 import { attachRequestDiagnostics, recordRequestHandlerStart } from './lib/request-diagnostics.js';
 import { routeRequest } from './routes/index.js';
+import { startNotificationPushWorker } from './services/notification-push-outbox.js';
 
 const serverDir = path.dirname(fileURLToPath(import.meta.url));
 loadEnvFile(path.join(serverDir, '.env'));
@@ -55,6 +56,7 @@ async function startServer() {
   await initializeDatabase();
 
   server.listen(PORT, HOST, () => {
+    server.once('close', startNotificationPushWorker(prisma));
     console.log(`WorkTrack backend is running on http://${HOST}:${PORT}`);
   });
 }

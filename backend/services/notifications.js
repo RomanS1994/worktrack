@@ -1,4 +1,4 @@
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 
 import { getVapidPublicKey, sendWebPush } from './web-push.js';
 
@@ -180,76 +180,45 @@ async function activeNotificationRecipient(client, payload) {
       deletedAt: null,
       user: { is: { deletedAt: null } },
     },
-    select: { id: true },
+    select: { id: true, companyId: true, userId: true, user: { select: { profile: true } } },
   });
 }
 
-async function pruneExpiredPushSubscriptions(client, membership, expiredEndpoints) {
-  if (!membership?.userId || !expiredEndpoints?.size) return;
-
-  const user = await client.user.findUnique({
-    where: { id: membership.userId },
-    select: { profile: true },
-  });
-  if (!user) return;
-
-  const profile = profileObject(user.profile);
-  const existing = readPushSubscriptions(profile);
-  const next = existing.filter(item => !(
-    expiredEndpoints.has(item.endpoint)
-    && item.membershipId === membership.id
-    && item.companyId === membership.companyId
-  ));
-  if (next.length === existing.length) return;
-
-  await client.user.update({
-    where: { id: membership.userId },
-    data: { profile: { ...profile, pushSubscriptions: next } },
-  });
+function subscriptionsForRecipient(recipient) {
+  return readPushSubscriptions(recipient?.user?.profile).filter(item =>
+    typeof item.endpoint === 'string' && item.endpoint.startsWith('https://')
+    && item.membershipId === recipient.id && item.companyId === recipient.companyId,
+  );
 }
 
-async function deliverPush(client, notification) {
-  try {
-    const membership = await client.companyMembership.findUnique({
-      where: { id: notification.recipientMembershipId },
-      select: {
-        id: true,
-        companyId: true,
-        userId: true,
-        user: { select: { profile: true } },
-      },
+function pushEndpointHash(endpoint) {
+  return createHash('sha256').update(endpoint).digest('hex');
+}
+
+export async function deliverNotificationPush(client, notification, endpointHash, send = sendWebPush) {
+  const recipient = await activeNotificationRecipient(client, notification);
+  const subscription = subscriptionsForRecipient(recipient).find(item => pushEndpointHash(item.endpoint) === endpointHash);
+  if (!subscription) return 'complete';
+
+  const result = await send(subscription, localizePushNotification(notification, subscription.language));
+  if (result.expired) {
+    const profile = recipient.user.profile;
+    await client.user.updateMany({
+      where: { id: recipient.userId, profile: { equals: profile } },
+      data: { profile: { ...profile, pushSubscriptions: readPushSubscriptions(profile).filter(item => item !== subscription) } },
     });
-    if (!membership) return;
-
-    const subscriptions = readPushSubscriptions(membership.user?.profile)
-      .filter(item => item.membershipId === membership.id && item.companyId === membership.companyId);
-    if (!subscriptions.length) return;
-
-    const results = await Promise.allSettled(
-      subscriptions.map(subscription =>
-        sendWebPush(subscription, localizePushNotification(notification, subscription.language)),
-      ),
-    );
-    const expiredEndpoints = new Set();
-
-    results.forEach((result, index) => {
-      if (result.status !== 'fulfilled') return;
-      if (result.value?.expired) expiredEndpoints.add(subscriptions[index]?.endpoint);
-    });
-
-    if (expiredEndpoints.size) {
-      await pruneExpiredPushSubscriptions(client, membership, expiredEndpoints);
-    }
-  } catch (error) {
-    console.warn('Web Push delivery failed:', error instanceof Error ? error.message : String(error));
   }
+  if (!result.ok && (result.status === 408 || result.status === 429 || result.status >= 500)) return 'retry';
+  return 'complete';
 }
 
 export async function createNotification(client, payload) {
   const recipient = await activeNotificationRecipient(client, payload);
   if (!recipient) return null;
 
-  const notification = await client.notification.create({
+  const endpointHashes = [...new Set(subscriptionsForRecipient(recipient).map(item => pushEndpointHash(item.endpoint)))];
+  const availableAt = new Date();
+  return client.notification.create({
     data: {
       id: randomUUID(),
       companyId: payload.companyId,
@@ -259,11 +228,11 @@ export async function createNotification(client, payload) {
       message: String(payload.message || '').slice(0, 500),
       href: payload.href ? String(payload.href).slice(0, 300) : null,
       readAt: null,
+      ...(endpointHashes.length ? {
+        pushDeliveries: { create: endpointHashes.map(endpointHash => ({ endpointHash, availableAt })) },
+      } : {}),
     },
   });
-
-  await deliverPush(client, notification);
-  return notification;
 }
 
 export async function getPushSettings(client, context) {

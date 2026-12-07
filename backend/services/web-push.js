@@ -131,6 +131,7 @@ export async function sendWebPush(subscription, payload) {
   const body = encryptPayload(subscription, payload);
   const response = await fetch(endpoint, {
     method: 'POST',
+    signal: AbortSignal.timeout(10_000),
     headers: {
       Authorization: `vapid t=${jwt}, k=${toBase64Url(keyPair.publicKey)}`,
       'Content-Encoding': 'aes128gcm',
