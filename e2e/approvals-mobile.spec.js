@@ -61,6 +61,7 @@ function createState() {
   return {
     removed: false,
     decision: '',
+    detailReads: 0,
     entries: [
       makeEntry('entry-10', '2026-08-10', 10.5, '18:00'),
       makeEntry('entry-11', '2026-08-11', 11, '18:30'),
@@ -122,9 +123,9 @@ function shiftHours(startTime, endTime) {
   return Math.max(0, (end - start - 30) / 60);
 }
 
-function timesheetPayload(state) {
-  const days = Array.from({ length: 31 }, (_, index) => {
-    const date = `2026-08-${String(index + 1).padStart(2, '0')}`;
+function timesheetDays(state) {
+  return Array.from({ length: 7 }, (_, index) => {
+    const date = `2026-08-${index + 10}`;
     const entry = state.entries.find(item => item.workDate === date);
     const employeeHours = entry ? Number(entry.hours) : null;
     const managerHours = Object.hasOwn(MANAGER_HOURS, date) ? MANAGER_HOURS[date] : null;
@@ -147,7 +148,7 @@ function timesheetPayload(state) {
     }
     return {
       date,
-      day: index + 1,
+      day: index + 10,
       status,
       reasons,
       employeeHours,
@@ -161,22 +162,6 @@ function timesheetPayload(state) {
       note: '',
     };
   });
-  const problems = days.filter(day => ['MISMATCH', 'MISSING_MANAGER', 'MISSING_EMPLOYEE'].includes(day.status)).length;
-  return {
-    month: '2026-08',
-    projects: [{ id: 'project-1', name: 'Sportcentrum TJ Lokomotiva' }],
-    summary: { employees: 1, matched: 5 - problems, mismatches: problems, missing: 0, problems },
-    rows: [{
-      employeeId: EMPLOYEE_ID,
-      name: 'Zahar Arlamovskij',
-      status: 'ACTIVE',
-      employeeTotal: Number(summary(state.entries).totalHours),
-      managerTotal: Object.values(MANAGER_HOURS).reduce((sum, value) => sum + value, 0),
-      difference: -1.5,
-      problems,
-      days,
-    }],
-  };
 }
 
 function reply(route, body, status = 200) {
@@ -207,13 +192,18 @@ async function installMocks(page, state) {
       return reply(route, { submissions: state.removed ? [] : [submission(state)] });
     }
     if (method === 'GET' && path === '/manager/submissions/submission-1') {
-      return state.removed ? reply(route, { error: 'Weekly submission not found' }, 404) : reply(route, { submission: submission(state) });
+      state.detailReads += 1;
+      return state.removed
+        ? reply(route, { error: 'Weekly submission not found' }, 404)
+        : reply(route, { submission: { ...submission(state), timesheetDays: timesheetDays(state) } });
     }
-    if (method === 'GET' && path === '/manager/timesheet') return reply(route, timesheetPayload(state));
     if (method === 'GET' && path === '/projects') {
       return reply(route, { projects: [{ id: 'project-1', companyId: 'company-1', name: 'Sportcentrum TJ Lokomotiva', isActive: true }] });
     }
     if (method === 'GET' && path === '/notifications') return reply(route, { unreadCount: 0, notifications: [] });
+    if (method === 'GET' && path === '/chat/summary') return reply(route, { unreadCount: 0 });
+    if (method === 'GET' && path === '/chat/messages') return reply(route, { messages: [] });
+    if (method === 'GET' && path === '/chat/stream') return route.fulfill({ status: 204 });
     if (method === 'GET' && path === '/me') return reply(route, { user: managerUser() });
 
     if (method === 'PATCH' && path.startsWith('/manager/work-entries/')) {
@@ -276,26 +266,28 @@ test('mobile approval matches the mockup and resolves a timesheet mismatch throu
   const unexpected = await installMocks(page, state);
   await openDetail(page);
 
-  await expect(page.locator('.approvalWeekTotal')).toContainText('54.00 h');
+  await expect(page.locator('.approvalWeekTotal')).toContainText('54 h');
   await expect(page.locator('.approvalEntry')).toHaveCount(5);
   await expect(page.locator('.approvalMismatchBanner')).toContainText('1 записі');
+  expect(state.detailReads).toBe(1);
   await page.screenshot({ path: 'test-results/approvals-mobile-main.png', fullPage: true });
 
   await page.locator('.approvalMismatchBanner').click();
   await expect(page.locator('.approvalMismatchSheet')).toBeVisible();
-  await expect(page.locator('.approvalMismatchCompare')).toContainText('11.50 h');
-  await expect(page.locator('.approvalMismatchCompare')).toContainText('10.00 h');
-  await expect(page.locator('.approvalMismatchCompare')).toContainText('+1.50 h');
+  await expect(page.locator('.approvalMismatchCompare')).toContainText('11 h 30 min');
+  await expect(page.locator('.approvalMismatchCompare')).toContainText('10 h');
+  await expect(page.locator('.approvalMismatchCompare')).toContainText('+1 h 30 min');
   await page.screenshot({ path: 'test-results/approvals-mobile-mismatch.png', fullPage: true });
 
   await page.locator('.approvalMismatchSheet .approvalSheetPrimary').click();
   await expect(page.locator('.approvalEditorSheet')).toBeVisible();
   await page.getByLabel('До', { exact: true }).fill('17:30');
-  await expect(page.locator('.approvalEditorCalculated')).toContainText('10.00 h');
+  await expect(page.locator('.approvalEditorCalculated')).toContainText('10 h');
   await page.locator('.approvalEditorSheet .approvalSheetPrimary').click();
   await expect(page.locator('.approvalEditorSheet')).toHaveCount(0);
   await expect(page.locator('.approvalMismatchBanner')).toHaveCount(0);
-  await expect(page.locator('.approvalWeekTotal')).toContainText('52.50 h');
+  await expect(page.locator('.approvalWeekTotal')).toContainText('52 h 30 min');
+  expect(state.detailReads).toBe(2);
 
   await page.locator('.approvalEntryMore').nth(3).click();
   await expect(page.locator('.approvalActionMenu')).toContainText('Редагувати запис');

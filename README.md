@@ -234,6 +234,8 @@ Render automatically supplies deployment metadata such as `RENDER_GIT_COMMIT`, `
 
 The backend binds to `0.0.0.0` and uses `process.env.PORT` with a local fallback.
 
+Set `HTTP_DIAGNOSTICS_SAMPLE_RATE` to a fraction between 0 and 1 to emit sampled `[http-metrics]` JSON log lines. The default is 0. For a controlled test API set it to 1. Samples include the route template, response bytes, and elapsed and phase timings. The service timing includes request routing and parsing and excludes measured auth and serialization time. SSE logs initial readiness and stream closure separately. The metrics contain no request parameters or payload values.
+
 ### Netlify frontend
 
 `netlify.toml` builds the root project with `npm run build`, publishes `dist`, and redirects SPA routes to `/index.html`.

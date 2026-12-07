@@ -1,5 +1,6 @@
 import { runStoreRead } from '../db/store.js';
 import { getBearerToken, sendError } from '../lib/http.js';
+import { startRequestPhase } from '../lib/request-diagnostics.js';
 import { normalizeText } from '../validation/common.js';
 import { verifyAccessToken } from './tokens.js';
 
@@ -105,6 +106,15 @@ async function loadMembershipContext(client, userId, requestedCompanyId = '') {
 }
 
 export async function getAuthContext(request, response) {
+  const endAuth = startRequestPhase(response, 'authMs');
+  try {
+    return await loadAuthContext(request, response);
+  } finally {
+    endAuth?.();
+  }
+}
+
+async function loadAuthContext(request, response) {
   const rawAccessToken = getBearerToken(request);
 
   if (!rawAccessToken) {
