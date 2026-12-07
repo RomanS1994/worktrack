@@ -9,6 +9,7 @@ import { getManagerPayroll } from '../../services/manager-payroll.js';
 import { getManagerTimesheet, upsertManagerTimesheetBulk, upsertManagerTimesheetCell } from '../../services/manager-timesheet.js';
 import {
   createManagerEmployee,
+  deleteWorkEntryByManager,
   getManagerSubmissionById,
   listManagerSubmissions,
   reviewWeeklySubmission,
@@ -346,26 +347,9 @@ export async function handleManagerRoutes(request, response, { pathName, url }) 
 
   if (request.method === 'DELETE' && managerEntryMatch) {
     const context = await requireManager(request, response); if (!context) return true;
-    const result = await runStoreTransaction({ prisma: async client => {
-      const manager = context.activeMembership || context.membership || context;
-      const entry = await client.workEntry.findFirst({ where: { id: managerEntryMatch[1], companyId: manager.companyId }, include: { weeklySubmission: true } });
-      if (!entry) throw new Error('Work entry not found');
-      if (entry.employeeMembershipId === manager.id) throw new Error('Managers cannot review their own submission');
-      if (entry.status !== 'SUBMITTED' || entry.weeklySubmission?.status !== 'SUBMITTED') {
-        throw new Error('Work entry is not pending review');
-      }
-      const submissionId = entry.weeklySubmissionId;
-      await client.workEntry.delete({ where: { id: entry.id } });
-      let submissionDeleted = false;
-      if (submissionId) {
-        const remaining = await client.workEntry.count({ where: { weeklySubmissionId: submissionId } });
-        if (!remaining) {
-          await client.weeklySubmission.delete({ where: { id: submissionId } });
-          submissionDeleted = true;
-        }
-      }
-      return { ok: true, submissionId, submissionDeleted };
-    } });
+    const result = await runStoreTransaction({
+      prisma: client => deleteWorkEntryByManager(client, context, managerEntryMatch[1]),
+    });
     sendJson(response, 200, result); return true;
   }
 
