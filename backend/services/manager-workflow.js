@@ -6,6 +6,7 @@ import { hashPassword } from '../auth/tokens.js';
 import { createAuditLog } from '../db/prisma-helpers.js';
 import { normalizeEmail, normalizeText, nowIso } from '../validation/common.js';
 import { assertEmployeeSeatAvailable, lockCompanyForSeatChange } from './subscription-plans.js';
+import { calculateNetWorkSummary } from './work-time-calculation.js';
 
 const REVIEWABLE_STATUS = 'SUBMITTED';
 const WEEKLY_SUBMISSION_STATUS_VALUES = ['DRAFT', 'SUBMITTED', 'APPROVED', 'REJECTED'];
@@ -400,17 +401,58 @@ export async function updateEmployeeMembership(client, context, employeeMembersh
 export async function listManagerSubmissions(client, context, query = {}) {
   const membership = ensureManagerContext(context);
   const status = normalizeSubmissionStatusFilter(query.status || 'SUBMITTED');
-  const submissions = await client.weeklySubmission.findMany({
+  const filter = {
     where: {
       companyId: membership.companyId,
       ...(status ? { status } : {}),
       employeeMembership: { is: { deletedAt: null, user: { is: { deletedAt: null } } } },
     },
+    orderBy: [{ submittedAt: 'desc' }, { weekStart: 'desc' }],
+  };
+  if (query.compact) {
+    const submissions = await client.weeklySubmission.findMany({
+      ...filter,
+      where: { ...filter.where, employeeMembershipId: { not: membership.id } },
+      select: {
+        id: true,
+        employeeMembershipId: true,
+        weekStart: true,
+        weekEnd: true,
+        status: true,
+        employeeMembership: { select: { user: { select: { name: true, email: true } } } },
+        workEntries: {
+          where: { companyId: membership.companyId },
+          select: { workDate: true, hours: true, grossHours: true, breakMinutes: true },
+        },
+      },
+    });
+    const rules = submissions.length
+      ? await client.company.findUnique({ where: { id: membership.companyId }, select: { breakMinutes: true } })
+      : null;
+    return {
+      submissions: submissions.map(submission => {
+        const user = submission.employeeMembership?.user;
+        const { totalHours } = calculateNetWorkSummary(submission.workEntries, 0, {
+          breakMinutes: rules?.breakMinutes ?? 0,
+        });
+        return {
+          id: submission.id,
+          employeeMembershipId: submission.employeeMembershipId,
+          employee: { name: normalizeText(user?.name) || user?.email || '' },
+          weekStart: toIsoDate(submission.weekStart),
+          weekEnd: toIsoDate(submission.weekEnd),
+          status: submission.status,
+          summary: { totalHours },
+        };
+      }),
+    };
+  }
+  const submissions = await client.weeklySubmission.findMany({
+    ...filter,
     include: {
       employeeMembership: { include: { user: { select: USER_SUMMARY_SELECT } } },
       workEntries: { include: { project: true }, orderBy: { workDate: 'asc' } },
     },
-    orderBy: [{ submittedAt: 'desc' }, { weekStart: 'desc' }],
   });
   return {
     submissions: submissions

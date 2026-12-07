@@ -122,7 +122,7 @@ export function ApprovalsPage() {
   const locale = LOCALES[language] || LOCALES.uk;
   const copy = COPY[language] || COPY.uk;
   const employeeFallback = t('approvals.employeeFallback');
-  const { data, error, isLoading } = useGetManagerSubmissionsQuery({ status: 'SUBMITTED' });
+  const { data, error, isLoading } = useGetManagerSubmissionsQuery({ status: 'SUBMITTED', compact: 1 });
   const rawSubmissions = useMemo(() => (Array.isArray(data?.submissions) ? data.submissions : []), [data]);
   const [hiddenSubmissionIds, setHiddenSubmissionIds] = useState([]);
   const submissions = useMemo(
@@ -462,7 +462,7 @@ export function ApprovalsPage() {
           <section className="approvalEntriesCard">
             <header className="approvalEntriesHeader">
               <h2>{copy.workEntries}</h2>
-              <button type="button" aria-label={copy.weekActions} aria-expanded={weekMenuOpen} onClick={() => setWeekMenuOpen(true)}>•••</button>
+              <button type="button" aria-label={copy.weekActions} aria-expanded={weekMenuOpen} disabled={!selectedDetail} onClick={() => setWeekMenuOpen(true)}>•••</button>
             </header>
 
             {timesheetLoading ? <p className="approvalComparisonState">{copy.comparisonLoading}</p> : null}
@@ -496,11 +496,11 @@ export function ApprovalsPage() {
 
           {actionError && !overlayOpen ? <p className="statusNote is-error approvalInlineError">{actionError}</p> : null}
           <section className="approvalReviewBar" aria-label={t('approvals.decision')}>
-            <button className="approvalRejectButton" type="button" disabled={isReviewing} onClick={() => {
+            <button className="approvalRejectButton" type="button" disabled={isReviewing || !selectedDetail} onClick={() => {
               setActionError('');
               setRejectOpen(true);
             }}><span aria-hidden="true">×</span>{copy.reject}</button>
-            <button className="approvalApproveButton" type="button" disabled={isReviewing} onClick={requestApproval}>
+            <button className="approvalApproveButton" type="button" disabled={isReviewing || !selectedDetail} onClick={requestApproval}>
               <SvgIcon name="check-circle" />{isReviewing ? copy.processing : copy.approve(formatHours(detail.summary?.totalHours))}
             </button>
           </section>

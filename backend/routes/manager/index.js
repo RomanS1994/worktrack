@@ -339,7 +339,9 @@ export async function handleManagerRoutes(request, response, { pathName, url }) 
   if (request.method === 'GET' && pathName === '/api/manager/submissions') {
     const context = await requireManager(request, response); if (!context) return true;
     const payload = await runStoreRead({ prisma: async client => {
-      const raw = await listManagerSubmissions(client, context, { status: url.searchParams.get('status') });
+      const compact = url.searchParams.get('compact') === '1';
+      const raw = await listManagerSubmissions(client, context, { status: url.searchParams.get('status'), compact });
+      if (compact) return raw;
       return { submissions: await enrichSubmissionHours(client, context, raw.submissions) };
     } });
     sendJson(response, 200, payload); return true;

@@ -189,7 +189,9 @@ async function installMocks(page, state) {
     const method = request.method();
 
     if (method === 'GET' && path === '/manager/submissions') {
-      return reply(route, { submissions: state.removed ? [] : [submission(state)] });
+      expect(url.searchParams.get('compact')).toBe('1');
+      const { id, employeeMembershipId, employee, weekStart, weekEnd, status, summary } = submission(state);
+      return reply(route, { submissions: state.removed ? [] : [{ id, employeeMembershipId, employee, weekStart, weekEnd, status, summary }] });
     }
     if (method === 'GET' && path === '/manager/submissions/submission-1') {
       state.detailReads += 1;

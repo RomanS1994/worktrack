@@ -71,6 +71,42 @@ test('manager approval list excludes the manager own employee submission', async
   assert.equal(result.submissions[0].id, 'other-submission');
 });
 
+test('compact approval list returns daily net totals without exposing shift details', async () => {
+  const firstDay = new Date('2026-09-01T00:00:00.000Z');
+  const secondDay = new Date('2026-09-02T00:00:00.000Z');
+  const client = {
+    weeklySubmission: {
+      async findMany(query) {
+        assert.equal(query.where.companyId, 'company-1');
+        assert.deepEqual(query.where.employeeMembershipId, { not: 'manager-membership-1' });
+        assert.equal(query.where.employeeMembership.is.deletedAt, null);
+        assert.equal(query.select.workEntries.where.companyId, 'company-1');
+        assert.deepEqual(Object.keys(query.select.workEntries.select), ['workDate', 'hours', 'grossHours', 'breakMinutes']);
+        return [{
+          ...submission('other-submission', 'manager-membership-2', 'worker'),
+          workEntries: [
+            { workDate: firstDay, hours: '3.50', grossHours: '4.00', breakMinutes: 30 },
+            { workDate: firstDay, hours: '4.00', grossHours: null, breakMinutes: 0 },
+            { workDate: secondDay, hours: '2.00', grossHours: null, breakMinutes: null },
+          ],
+        }];
+      },
+    },
+    company: { findUnique: async () => ({ breakMinutes: 60 }) },
+  };
+  const result = await listManagerSubmissions(client, managerContext(), { status: 'SUBMITTED', compact: true });
+
+  assert.deepEqual(result.submissions, [{
+    id: 'other-submission',
+    employeeMembershipId: 'manager-membership-2',
+    employee: { name: 'worker' },
+    weekStart: '2026-09-01',
+    weekEnd: '2026-09-06',
+    status: 'SUBMITTED',
+    summary: { totalHours: '8.50' },
+  }]);
+});
+
 test('manager cannot approve their own submitted week', async () => {
   let workEntriesUpdated = false;
   let submissionUpdated = false;
