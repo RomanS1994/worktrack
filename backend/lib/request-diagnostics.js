@@ -28,7 +28,7 @@ const routeTemplates = [
   '/api/chat/messages', '/api/chat/messages/:id', '/api/chat/messages/:id/context',
   '/api/chat/presence', '/api/chat/reactions', '/api/chat/read', '/api/chat/read-states',
   '/api/chat/rooms', '/api/chat/stream', '/api/chat/summary', '/api/chat/typing',
-  '/api/notifications', '/api/notifications/push-settings',
+  '/api/notifications', '/api/notifications/summary', '/api/notifications/push-settings',
   '/api/notifications/push-subscription', '/api/notifications/read-all', '/api/notifications/:id/read',
   '/api/projects', '/api/projects/:id', '/api/projects/:id/deactivate', '/api/default-project',
   '/api/employee-finance/pdf', '/api/work-rules', '/api/tax-information',

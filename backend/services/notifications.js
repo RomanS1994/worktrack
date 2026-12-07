@@ -343,20 +343,60 @@ export async function notifyEmployeeApprovalReopened(client, context, submission
   });
 }
 
-export async function listNotifications(client, context) {
-  const membership = getMembership(context);
-  const notifications = await client.notification.findMany({
-    where: {
-      companyId: membership.companyId,
-      recipientMembershipId: membership.id,
-    },
-    orderBy: { createdAt: 'desc' },
-    take: 50,
-  });
+const NOTIFICATION_PAGE_SIZE = 50;
 
+function inboxWhere(context) {
+  const membership = getMembership(context);
   return {
-    unreadCount: notifications.filter(notification => !notification.readAt).length,
-    notifications: notifications.map(serializeNotification),
+    companyId: membership.companyId,
+    recipientMembershipId: membership.id,
+    type: { not: 'chat.message' },
+  };
+}
+
+function decodeNotificationCursor(cursor) {
+  if (!cursor) return null;
+  try {
+    if (cursor.length > 512 || !/^[a-zA-Z0-9_-]+$/.test(cursor)) throw new Error();
+    const [date, id] = JSON.parse(Buffer.from(cursor, 'base64url').toString('utf8'));
+    const createdAt = new Date(date);
+    if (date !== createdAt.toISOString() || typeof id !== 'string' || !id || id.length > 128) throw new Error();
+    return { createdAt, id };
+  } catch {
+    throw new Error('Invalid notification cursor');
+  }
+}
+
+export async function getNotificationSummary(client, context) {
+  const unreadCount = await client.notification.count({ where: { ...inboxWhere(context), readAt: null } });
+  return { unreadCount };
+}
+
+export async function listNotifications(client, context, cursor = '') {
+  const where = inboxWhere(context);
+  const boundary = decodeNotificationCursor(cursor);
+  const [unreadCount, notifications] = await Promise.all([
+    client.notification.count({ where: { ...where, readAt: null } }),
+    client.notification.findMany({
+      where: boundary ? {
+        ...where,
+        OR: [
+          { createdAt: { lt: boundary.createdAt } },
+          { createdAt: boundary.createdAt, id: { lt: boundary.id } },
+        ],
+      } : where,
+      orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+      take: NOTIFICATION_PAGE_SIZE + 1,
+    }),
+  ]);
+  const page = notifications.slice(0, NOTIFICATION_PAGE_SIZE);
+  const last = page.at(-1);
+  return {
+    unreadCount,
+    notifications: page.map(serializeNotification),
+    nextCursor: notifications.length > NOTIFICATION_PAGE_SIZE
+      ? Buffer.from(JSON.stringify([last.createdAt.toISOString(), last.id])).toString('base64url')
+      : null,
   };
 }
 

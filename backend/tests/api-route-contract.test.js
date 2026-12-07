@@ -15,6 +15,7 @@ const FRONTEND_API_CONTRACTS = [
   ['PATCH', '/api/me/password'],
   ['DELETE', '/api/me'],
   ['GET', '/api/notifications'],
+  ['GET', '/api/notifications/summary'],
   ['POST', '/api/notifications/notification-test/read'],
   ['POST', '/api/notifications/read-all'],
   ['GET', '/api/projects'],

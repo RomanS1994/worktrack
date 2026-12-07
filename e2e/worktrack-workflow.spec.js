@@ -219,7 +219,7 @@ async function mockApi(page, state, role, unexpected) {
         submission: submissionPayload(state), hourlyRateCzk: '250.00', summary: summary(state.entries) });
     }
 
-    if (method === 'GET' && path === '/notifications') return reply(route, { unreadCount: 0, notifications: [] });
+    if (method === 'GET' && (path === '/notifications' || path === '/notifications/summary')) return reply(route, { unreadCount: 0, notifications: [] });
     if (method === 'GET' && path === '/me') return reply(route, { user: userFor(role) });
 
     unexpected.push(`${method} ${url.pathname}${url.search}`);

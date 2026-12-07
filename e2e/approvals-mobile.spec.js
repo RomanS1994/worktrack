@@ -202,7 +202,7 @@ async function installMocks(page, state) {
     if (method === 'GET' && path === '/projects') {
       return reply(route, { projects: [{ id: 'project-1', companyId: 'company-1', name: 'Sportcentrum TJ Lokomotiva', isActive: true }] });
     }
-    if (method === 'GET' && path === '/notifications') return reply(route, { unreadCount: 0, notifications: [] });
+    if (method === 'GET' && (path === '/notifications' || path === '/notifications/summary')) return reply(route, { unreadCount: 0, notifications: [] });
     if (method === 'GET' && path === '/chat/summary') return reply(route, { unreadCount: 0 });
     if (method === 'GET' && path === '/chat/messages') return reply(route, { messages: [] });
     if (method === 'GET' && path === '/chat/stream') return route.fulfill({ status: 204 });

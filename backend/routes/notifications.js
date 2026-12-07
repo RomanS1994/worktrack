@@ -3,6 +3,7 @@ import { runStoreRead, runStoreTransaction } from '../db/store.js';
 import { readJsonBody, sendJson } from '../lib/http.js';
 import {
   deletePushSubscription,
+  getNotificationSummary,
   getPushSettings,
   listNotifications,
   markAllNotificationsRead,
@@ -19,26 +20,24 @@ function cookieValue(request, name) {
   return '';
 }
 
-function withoutChatNotifications(payload) {
-  const notifications = Array.isArray(payload?.notifications)
-    ? payload.notifications.filter(notification => notification?.type !== 'chat.message')
-    : [];
-  return {
-    ...payload,
-    unreadCount: notifications.filter(notification => !notification.readAt).length,
-    notifications,
-  };
-}
+export async function handleNotificationRoutes(request, response, { pathName, url }) {
+  if (request.method === 'GET' && pathName === '/api/notifications/summary') {
+    const context = await getAuthContext(request, response);
+    if (!context) return true;
 
-export async function handleNotificationRoutes(request, response, { pathName }) {
+    const payload = await runStoreRead({ prisma: client => getNotificationSummary(client, context) });
+    sendJson(response, 200, payload);
+    return true;
+  }
+
   if (request.method === 'GET' && pathName === '/api/notifications') {
     const context = await getAuthContext(request, response);
     if (!context) return true;
 
     const payload = await runStoreRead({
-      prisma: client => listNotifications(client, context),
+      prisma: client => listNotifications(client, context, url.searchParams.get('cursor')),
     });
-    sendJson(response, 200, withoutChatNotifications(payload));
+    sendJson(response, 200, payload);
     return true;
   }
 

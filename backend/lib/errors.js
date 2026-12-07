@@ -63,6 +63,7 @@ const STATUS_BY_MESSAGE = new Map([
   ['Employee is not assigned to a manager', 409],
   ['No work entries to submit', 400],
   ['Notification not found', 404],
+  ['Invalid notification cursor', 400],
   ['Invalid payroll anchor date', 400],
   ['Invalid payroll period', 400],
   ['Invalid rate effective date', 400],

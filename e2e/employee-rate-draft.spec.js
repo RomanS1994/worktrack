@@ -83,7 +83,7 @@ test('employee rate draft survives an unrelated employees refetch', async ({ pag
       return json(route, { employee: employee(employeeStatus) });
     }
 
-    if (method === 'GET' && path === '/notifications') {
+    if (method === 'GET' && (path === '/notifications' || path === '/notifications/summary')) {
       return json(route, { unreadCount: 0, notifications: [] });
     }
 

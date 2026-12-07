@@ -3,6 +3,7 @@ import test from 'node:test';
 
 import {
   createNotification,
+  getNotificationSummary,
   listNotifications,
   localizePushNotification,
   markNotificationRead,
@@ -45,6 +46,15 @@ test('notification list is scoped to the active company membership', async () =>
   let where = null;
   const client = {
     notification: {
+      count: async ({ where }) => {
+        assert.deepEqual(where, {
+          companyId: 'company-1',
+          recipientMembershipId: 'employee-membership-1',
+          type: { not: 'chat.message' },
+          readAt: null,
+        });
+        return 61;
+      },
       findMany: async query => {
         where = query.where;
         return [notification({ message: 'Approved', href: '/hours' })];
@@ -57,9 +67,48 @@ test('notification list is scoped to the active company membership', async () =>
   assert.deepEqual(where, {
     companyId: 'company-1',
     recipientMembershipId: 'employee-membership-1',
+    type: { not: 'chat.message' },
   });
-  assert.equal(result.unreadCount, 1);
+  assert.equal(result.unreadCount, 61);
   assert.equal(result.notifications[0].id, 'notification-1');
+  assert.equal(result.nextCursor, null);
+});
+
+test('notification summary counts unread rows without loading history', async () => {
+  const result = await getNotificationSummary({
+    notification: { count: async ({ where }) => {
+      assert.equal(where.recipientMembershipId, 'employee-membership-1');
+      assert.deepEqual(where.type, { not: 'chat.message' });
+      assert.equal(where.readAt, null);
+      return 61;
+    } },
+  }, context());
+  assert.deepEqual(result, { unreadCount: 61 });
+});
+
+test('notification history uses creation time and id to page equal timestamps', async () => {
+  const date = new Date('2026-08-18T10:00:00.000Z');
+  const rows = Array.from({ length: 51 }, (_, index) =>
+    notification({ id: String(100 - index), createdAt: date }));
+  const client = {
+    notification: {
+      count: async () => 51,
+      findMany: async query => {
+        assert.deepEqual(query.orderBy, [{ createdAt: 'desc' }, { id: 'desc' }]);
+        assert.equal(query.take, 51);
+        if (!query.where.OR) return rows;
+        assert.deepEqual(query.where.OR, [{ createdAt: { lt: date } }, { createdAt: date, id: { lt: '51' } }]);
+        return rows.slice(50);
+      },
+    },
+  };
+  const first = await listNotifications(client, context());
+  assert.equal(first.notifications.length, 50);
+  assert.equal(first.unreadCount, 51);
+  const next = await listNotifications(client, context(), first.nextCursor);
+  assert.equal(next.notifications[0].id, '50');
+  assert.equal(next.nextCursor, null);
+  await assert.rejects(listNotifications({}, context(), 'invalid!'), /Invalid notification cursor/);
 });
 
 test('employee submission notifies only active managers in the same company', async () => {

@@ -147,7 +147,7 @@ test('switching accounts clears protected RTK Query cache', async ({ page }) => 
       });
     }
 
-    if (method === 'GET' && path === '/notifications') {
+    if (method === 'GET' && (path === '/notifications' || path === '/notifications/summary')) {
       return json(route, { unreadCount: 0, notifications: [] });
     }
 

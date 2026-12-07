@@ -2,13 +2,14 @@ import { Link } from 'react-router-dom';
 import { useSelector } from 'react-redux';
 
 import { getApiErrorMessage } from '@shared/app/api/getApiErrorMessage.js';
+import { useGetNotificationBellSummaryQuery } from '@shared/app/components/NotificationBell/NotificationBell.jsx';
 import { RequestLoadingState } from '@shared/app/components/RequestLoader/RequestLoader.jsx';
 import { useI18n } from '@shared/app/i18n/useI18n.js';
 import { selectUser } from '@shared/features/auth/authSlice.js';
 import { hasManagerAccess } from '@shared/features/auth/authAccess.js';
 import { setCabinetMode } from '@shared/features/auth/cabinetMode.js';
 import {
-  useGetNotificationsQuery,
+  useGetNotificationsInfiniteQuery,
   useMarkAllNotificationsReadMutation,
   useMarkNotificationReadMutation,
 } from '../../features/worktrack/worktrackApi.js';
@@ -161,9 +162,10 @@ export function NotificationsPage() {
   const { language, t } = useI18n();
   const user = useSelector(selectUser);
   const locale = LOCALES[language] || LOCALES.uk;
-  const { data, error, isLoading } = useGetNotificationsQuery(undefined, { pollingInterval: 60000 });
-  const notifications = Array.isArray(data?.notifications) ? data.notifications : [];
-  const unreadCount = Number(data?.unreadCount || 0);
+  const { data, error, isLoading, hasNextPage, fetchNextPage, isFetching, isFetchingNextPage } = useGetNotificationsInfiniteQuery();
+  const { data: summary } = useGetNotificationBellSummaryQuery();
+  const notifications = data?.pages.flatMap(page => page.notifications) || [];
+  const unreadCount = Number(summary?.unreadCount ?? data?.pages[0]?.unreadCount ?? 0);
   const [markRead] = useMarkNotificationReadMutation();
   const [markAllRead, markAllState] = useMarkAllNotificationsReadMutation();
 
@@ -233,6 +235,13 @@ export function NotificationsPage() {
             );
           })}
         </div>
+        {hasNextPage ? (
+          <div className="notificationsPager">
+            <button type="button" className="notificationsMarkAll" disabled={isFetching} onClick={() => void fetchNextPage()}>
+              {t(isFetchingNextPage ? 'notifications.loading' : 'notifications.loadMore')}
+            </button>
+          </div>
+        ) : null}
       </section>
     </section>
   );

@@ -12,7 +12,14 @@ export const worktrackApi = baseApi.injectEndpoints({
     getManagerExpenses: builder.query({ query:(query={})=>({url:'/manager/expenses',params:query}), providesTags:[{type:'WorkEntries',id:'EXPENSES'}] }),
     createManagerExpense: builder.mutation({ query:body=>({url:'/manager/expenses',method:'POST',body}), invalidatesTags:[{type:'WorkEntries',id:'EXPENSES'}] }),
     deleteManagerExpense: builder.mutation({ query:expenseId=>({url:`/manager/expenses/${expenseId}`,method:'DELETE'}), invalidatesTags:[{type:'WorkEntries',id:'EXPENSES'}] }),
-    getNotifications: builder.query({ query:()=>'/notifications', providesTags:[{type:'Notifications',id:'LIST'}] }),
+    getNotifications: builder.infiniteQuery({
+      query: ({ pageParam }) => ({ url: '/notifications', params: pageParam ? { cursor: pageParam } : undefined }),
+      infiniteQueryOptions: {
+        initialPageParam: null,
+        getNextPageParam: lastPage => lastPage.nextCursor || undefined,
+      },
+      providesTags: [{ type: 'Notifications', id: 'LIST' }],
+    }),
     getPushSettings: builder.query({ query:()=>'/notifications/push-settings', providesTags:[{type:'Notifications',id:'PUSH'}] }),
     savePushSubscription: builder.mutation({ query:body=>({url:'/notifications/push-subscription',method:'POST',body}), invalidatesTags:[{type:'Notifications',id:'PUSH'}] }),
     deletePushSubscription: builder.mutation({ query:body=>({url:'/notifications/push-subscription',method:'DELETE',body}), invalidatesTags:[{type:'Notifications',id:'PUSH'}] }),
@@ -67,7 +74,7 @@ export const worktrackApi = baseApi.injectEndpoints({
 });
 
 export const {
-  useGetWorkSummaryQuery,useGetManagerPayrollQuery,useGetManagerAdvancesQuery,useCreateManagerAdvanceMutation,useDeleteManagerAdvanceMutation,useGetEmployeeAdvancesQuery,useGetManagerExpensesQuery,useCreateManagerExpenseMutation,useDeleteManagerExpenseMutation,useGetNotificationsQuery,useGetPushSettingsQuery,useSavePushSubscriptionMutation,useDeletePushSubscriptionMutation,useMarkNotificationReadMutation,useMarkAllNotificationsReadMutation,
+  useGetWorkSummaryQuery,useGetManagerPayrollQuery,useGetManagerAdvancesQuery,useCreateManagerAdvanceMutation,useDeleteManagerAdvanceMutation,useGetEmployeeAdvancesQuery,useGetManagerExpensesQuery,useCreateManagerExpenseMutation,useDeleteManagerExpenseMutation,useGetNotificationsInfiniteQuery,useGetPushSettingsQuery,useSavePushSubscriptionMutation,useDeletePushSubscriptionMutation,useMarkNotificationReadMutation,useMarkAllNotificationsReadMutation,
   useGetProjectsQuery,useGetDefaultProjectQuery,useUpdateDefaultProjectMutation,useCreateProjectMutation,useUpdateProjectMutation,useDeactivateProjectMutation,useDeleteProjectMutation,useGetCompanySettingsQuery,useUpdateCompanySettingsMutation,
   useGetWorkRulesQuery,useUpdateWorkRulesMutation,
   useGetMonthEntriesQuery,useGetWeekEntriesQuery,useCreateWorkEntryMutation,useUpdateWorkEntryMutation,useDeleteWorkEntryMutation,useSubmitWeekMutation,
