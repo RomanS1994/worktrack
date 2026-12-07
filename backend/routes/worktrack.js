@@ -1,59 +1,19 @@
 import { getAuthContext, hasEmployeeCabinetAccess } from '../auth/context.js';
 import { runStoreRead } from '../db/store.js';
 import { sendError, sendJson } from '../lib/http.js';
-import { getEmployeeWeek } from '../services/employee-work.js';
+import { enrichWorkEntries, getEmployeeWeek, getWorkRules } from '../services/employee-work.js';
 import { getManagerDashboard } from '../services/manager-dashboard.js';
-import {
-  calculateDailyOvertime,
-  calculateNetWorkEntries,
-  calculateNetWorkSummary,
-} from '../services/work-time-calculation.js';
+import { calculateDailyOvertime } from '../services/work-time-calculation.js';
 
-async function getWorkRules(client, context) {
-  const company = await client.company.findUnique({
-    where: { id: context.activeMembership.companyId },
-    select: { breakMinutes: true, standardDailyHours: true },
-  });
-
-  return {
-    breakMinutes: Number(company?.breakMinutes || 0),
-    standardDailyHours: Number(company?.standardDailyHours || 8),
-  };
-}
-
-async function enrichWorkEntries(client, payload, { hourlyRateCzk = '0.00', rules = {} } = {}) {
-  const entries = Array.isArray(payload?.entries) ? payload.entries : [];
-  if (!entries.length) {
-    return {
-      ...payload,
-      summary: calculateNetWorkSummary([], hourlyRateCzk, rules),
-    };
-  }
-
-  const enrichedEntries = entries.map(entry => ({
-    ...entry,
-    grossHours: entry.grossHours == null ? entry.hours : String(entry.grossHours),
-    breakMinutes: Number(entry.breakMinutes || 0),
-    hourlyRateCzk: entry.hourlyRateCzk == null ? null : String(entry.hourlyRateCzk),
-  }));
-
-  return {
-    ...payload,
-    entries: calculateNetWorkEntries(enrichedEntries, rules),
-    summary: calculateNetWorkSummary(enrichedEntries, hourlyRateCzk, rules),
-  };
-}
-
-async function getEmployeeWeeklySummary(client, context, weekStart) {
+async function getEmployeeWeeklySummary(client, context, weekStart, includeEntries) {
   const hourlyRateCzk = context.activeMembership.hourlyRateCzk == null
     ? '0.00'
     : String(context.activeMembership.hourlyRateCzk);
-  const rules = await getWorkRules(client, context);
-  const weekPayload = await enrichWorkEntries(
-    client,
-    await getEmployeeWeek(client, context, weekStart),
-    { hourlyRateCzk, rules },
-  );
+  const [rules, week] = await Promise.all([
+    getWorkRules(client, context),
+    getEmployeeWeek(client, context, weekStart),
+  ]);
+  const weekPayload = enrichWorkEntries(week, { hourlyRateCzk, rules });
 
   return {
     role: 'EMPLOYEE',
@@ -69,6 +29,7 @@ async function getEmployeeWeeklySummary(client, context, weekStart) {
       standardDailyHours: rules.standardDailyHours.toFixed(2),
     },
     hourlyRateCzk,
+    ...(includeEntries ? { entries: weekPayload.entries } : {}),
   };
 }
 
@@ -87,7 +48,7 @@ export async function handleWorkTrackRoutes(request, response, { pathName, url }
   const payload = await runStoreRead({
     prisma: client => managerCabinet
       ? getManagerDashboard(client, context)
-      : getEmployeeWeeklySummary(client, context, url.searchParams.get('weekStart')),
+      : getEmployeeWeeklySummary(client, context, url.searchParams.get('weekStart'), url.searchParams.get('includeEntries') === '1'),
   });
   sendJson(response, 200, payload);
   return true;

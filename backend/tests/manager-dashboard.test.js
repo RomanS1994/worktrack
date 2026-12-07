@@ -11,20 +11,18 @@ function context() {
       companyId: 'company-1',
       role: 'MANAGER',
       status: 'ACTIVE',
+      hourlyRateCzk: '250.50',
     },
     activeCompany: { id: 'company-1', name: 'Acme' },
   };
 }
 
 function client() {
-  const payrollQueries = [];
+  const hourQueries = [];
   return {
-    payrollQueries,
+    hourQueries,
     company: {
       findUnique: async () => ({ breakMinutes: 0, standardDailyHours: '8.00' }),
-    },
-    salaryAdvance: {
-      findMany: async () => [],
     },
     project: {
       count: async query => {
@@ -40,32 +38,30 @@ function client() {
         return 1;
       },
     },
+    workEntry: {
+      findMany: async query => {
+        hourQueries.push(query);
+        assert.equal(query.where.companyId, 'company-1');
+        assert.deepEqual(query.where.workDate, {
+          gte: new Date('2026-08-01T00:00:00.000Z'),
+          lt: new Date('2026-09-01T00:00:00.000Z'),
+        });
+        assert.deepEqual(query.where.OR[0].status.in, ['SUBMITTED', 'APPROVED']);
+        assert.deepEqual(query.where.OR[1], {
+          employeeMembershipId: 'manager-1', status: { in: ['DRAFT', 'SUBMITTED', 'APPROVED'] },
+        });
+        const date = new Date('2026-08-17T00:00:00.000Z');
+        const worker = { hourlyRateCzk: '200', user: { deletedAt: null } };
+        return [
+          { id: 'e1', employeeMembershipId: 'employee-1', workDate: date, status: 'APPROVED', hours: '8.00', employeeMembership: worker },
+          { id: 'e2', employeeMembershipId: 'archive', workDate: date, status: 'APPROVED', hours: '4.00', hourlyRateCzk: '220.01', employeeMembership: worker },
+          { id: 'e3', employeeMembershipId: 'manager-1', workDate: date, status: 'DRAFT', hours: '2.50', employeeMembership: worker },
+        ];
+      },
+    },
     companyMembership: {
       findMany: async query => {
-        if (query.include?.workEntries) {
-          payrollQueries.push(query);
-          assert.deepEqual(query.include.workEntries.where.workDate, {
-            gte: new Date('2026-08-01T00:00:00.000Z'),
-            lt: new Date('2026-09-01T00:00:00.000Z'),
-          });
-          return [
-            {
-              id: 'employee-1', userId: 'user-1', companyId: 'company-1', role: 'EMPLOYEE', status: 'ACTIVE', hourlyRateCzk: '200.00', createdAt: new Date(),
-              user: { firstName: 'Anna', lastName: 'Novak', email: 'anna@example.com', deletedAt: null },
-              workEntries: [
-                { id: 'e1', workDate: new Date('2026-08-17T00:00:00.000Z'), status: 'APPROVED', hours: '8.00' },
-                { id: 'e2', workDate: new Date('2026-08-05T00:00:00.000Z'), status: 'APPROVED', hours: '4.00' },
-              ],
-            },
-            {
-              id: 'employee-2', userId: 'user-2', companyId: 'company-1', role: 'EMPLOYEE', status: 'ACTIVE', hourlyRateCzk: '300.00', createdAt: new Date(),
-              user: { firstName: 'Petr', lastName: 'Dvorak', email: 'petr@example.com', deletedAt: null },
-              workEntries: [],
-            },
-          ];
-        }
-
-        assert.equal(query.include.weeklySubmissions.where.weekStart.toISOString(), '2026-08-17T00:00:00.000Z');
+        assert.equal(query.select.weeklySubmissions.where.weekStart.toISOString(), '2026-08-17T00:00:00.000Z');
         return [
           {
             id: 'employee-1',
@@ -102,8 +98,11 @@ test('manager dashboard is scoped to current week and categorizes employees', as
   assert.equal(payload.summary.pendingSubmissions, 1);
   assert.equal(payload.summary.notSubmittedCount, 1);
   assert.equal(payload.summary.needsChangesCount, 1);
-  assert.equal(payload.summary.confirmedSalaryCzk, '2400.00');
-  assert.equal(testClient.payrollQueries.length, 1);
+  assert.equal(payload.summary.confirmedSalaryCzk, '2480.04');
+  assert.equal(payload.summary.pendingHours, '0.00');
+  assert.equal(payload.self.pendingHours, '2.50');
+  assert.equal(payload.self.salaryCzk, '626.25');
+  assert.equal(testClient.hourQueries.length, 1);
   assert.equal(payload.team.notSubmitted[0].name, 'Petr Dvorak');
   assert.equal(payload.team.needsChanges[0].rejectionReason, 'Fix Friday');
 });

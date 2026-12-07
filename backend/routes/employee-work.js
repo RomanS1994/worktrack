@@ -4,14 +4,15 @@ import { readJsonBody, sendJson } from '../lib/http.js';
 import {
   createEmployeeWorkEntry,
   deleteEmployeeWorkEntry,
+  enrichWorkEntries,
   getEmployeeMonth,
   getEmployeeWeek,
+  getWorkRules,
   submitEmployeeWeek,
   updateEmployeeWorkEntry,
 } from '../services/employee-work.js';
 import { notifyManagersAboutSubmission } from '../services/notifications.js';
 import { freezeSubmissionHourlyRateSnapshots } from '../services/submission-rate-snapshots.js';
-import { calculateNetWorkEntries, calculateNetWorkSummary } from '../services/work-time-calculation.js';
 
 function normalizeClockTime(value) {
   const text = String(value ?? '').trim();
@@ -52,18 +53,6 @@ function shiftDetailsFromPayload(payload = {}) {
   };
 }
 
-async function getWorkRules(client, context) {
-  const company = await client.company.findUnique({
-    where: { id: context.activeMembership.companyId },
-    select: { breakMinutes: true, standardDailyHours: true },
-  });
-
-  return {
-    breakMinutes: Number(company?.breakMinutes || 0),
-    standardDailyHours: Number(company?.standardDailyHours || 8),
-  };
-}
-
 async function applyWorkRules(client, context, shift) {
   if (!shift?.grossMinutes) return shift;
 
@@ -83,29 +72,6 @@ async function applyWorkRules(client, context, shift) {
   };
 }
 
-async function enrichWorkEntries(client, payload, { hourlyRateCzk = '0.00', rules = {} } = {}) {
-  const entries = Array.isArray(payload?.entries) ? payload.entries : [];
-  if (!entries.length) {
-    return {
-      ...payload,
-      summary: calculateNetWorkSummary([], hourlyRateCzk, rules),
-    };
-  }
-
-  const enrichedEntries = entries.map(entry => ({
-    ...entry,
-    grossHours: entry.grossHours == null ? entry.hours : String(entry.grossHours),
-    breakMinutes: Number(entry.breakMinutes || 0),
-    hourlyRateCzk: entry.hourlyRateCzk == null ? null : String(entry.hourlyRateCzk),
-  }));
-
-  return {
-    ...payload,
-    entries: calculateNetWorkEntries(enrichedEntries, rules),
-    summary: calculateNetWorkSummary(enrichedEntries, hourlyRateCzk, rules),
-  };
-}
-
 export async function handleEmployeeWorkRoutes(request, response, { pathName, url }) {
   if (request.method === 'GET' && pathName === '/api/work-entries/month') {
     const context = await requireEmployee(request, response);
@@ -118,7 +84,6 @@ export async function handleEmployeeWorkRoutes(request, response, { pathName, ur
           : String(context.activeMembership.hourlyRateCzk);
         const rules = await getWorkRules(client, context);
         return enrichWorkEntries(
-          client,
           await getEmployeeMonth(client, context, url.searchParams.get('month')),
           { hourlyRateCzk, rules },
         );
@@ -139,7 +104,6 @@ export async function handleEmployeeWorkRoutes(request, response, { pathName, ur
           : String(context.activeMembership.hourlyRateCzk);
         const rules = await getWorkRules(client, context);
         return enrichWorkEntries(
-          client,
           await getEmployeeWeek(client, context, url.searchParams.get('weekStart')),
           { hourlyRateCzk, rules },
         );

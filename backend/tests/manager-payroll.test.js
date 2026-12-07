@@ -25,8 +25,14 @@ function createClient({ onFindMany, memberships, advances = [], breakMinutes = 0
       },
     },
     salaryAdvance: {
-      async findMany() {
-        return advances;
+      async groupBy(query) {
+        assert.deepEqual(query.by, ['employeeMembershipId']);
+        assert.deepEqual(query._sum, { amountCzk: true });
+        const sums = new Map();
+        for (const row of advances) {
+          sums.set(row.employeeMembershipId, (sums.get(row.employeeMembershipId) || 0) + Number(row.amountCzk));
+        }
+        return [...sums].map(([employeeMembershipId, amountCzk]) => ({ employeeMembershipId, _sum: { amountCzk } }));
       },
     },
     companyMembership: {
@@ -93,11 +99,11 @@ test('manager payroll calculates a selected week and employee breakdown', async 
   });
   assert.equal(query.where.companyId, 'company-1');
   assert.equal(query.where.role, undefined);
-  assert.equal(query.include.workEntries.where.workDate.gte.toISOString(), '2026-08-17T00:00:00.000Z');
-  assert.equal(query.include.workEntries.where.workDate.lt.toISOString(), '2026-08-24T00:00:00.000Z');
-  assert.deepEqual(query.include.workEntries.where.status.in, ['SUBMITTED', 'APPROVED']);
-  assert.equal(query.include.employeeManagerTimesheetEntries.where.workDate.gte.toISOString(), '2026-08-17T00:00:00.000Z');
-  assert.equal(query.include.employeeManagerTimesheetEntries.where.workDate.lt.toISOString(), '2026-08-24T00:00:00.000Z');
+  assert.equal(query.select.workEntries.where.workDate.gte.toISOString(), '2026-08-17T00:00:00.000Z');
+  assert.equal(query.select.workEntries.where.workDate.lt.toISOString(), '2026-08-24T00:00:00.000Z');
+  assert.deepEqual(query.select.workEntries.where.status.in, ['SUBMITTED', 'APPROVED']);
+  assert.equal(query.select.employeeManagerTimesheetEntries.where.workDate.gte.toISOString(), '2026-08-17T00:00:00.000Z');
+  assert.equal(query.select.employeeManagerTimesheetEntries.where.workDate.lt.toISOString(), '2026-08-24T00:00:00.000Z');
 
   assert.equal(payload.employees[0].name, 'Anna Novak');
   assert.equal(payload.employees[0].summary.totalHours, '12.00');
@@ -156,7 +162,7 @@ test('manager payroll excludes draft hours that have not been submitted', async 
     ],
   });
   const payload = await getManagerPayroll(client, createManagerContext(), { period: 'week', anchor: '2026-08-17' });
-  assert.deepEqual(query.include.workEntries.where.status.in, ['SUBMITTED', 'APPROVED']);
+  assert.deepEqual(query.select.workEntries.where.status.in, ['SUBMITTED', 'APPROVED']);
   assert.equal(payload.summary.pendingHours, '0.00');
 });
 
@@ -335,7 +341,10 @@ test('manager payroll excludes inactive employees with no hours in the selected 
 
 test('manager payroll includes advances in the selected period', async () => {
   const client = createClient({
-    advances: [{ employeeMembershipId: 'membership-1', amountCzk: '500.00' }],
+    advances: [
+      { employeeMembershipId: 'membership-1', amountCzk: '125.01' },
+      { employeeMembershipId: 'membership-1', amountCzk: '374.99' },
+    ],
     memberships: [{
       id: 'membership-1', userId: 'employee-1', companyId: 'company-1', role: 'EMPLOYEE', status: 'ACTIVE', deletedAt: null,
       hourlyRateCzk: '200.00', user: { firstName: 'Anna', email: 'anna@example.com', deletedAt: null },

@@ -83,7 +83,7 @@ function client() {
       }],
     },
     salaryAdvance: {
-      findMany: async () => [],
+      groupBy: async () => [],
     },
     company: {
       findUnique: async () => ({

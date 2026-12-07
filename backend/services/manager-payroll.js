@@ -14,7 +14,7 @@ const PAYROLL_USER_SELECT = {
   avatar: { select: { hash: true } },
   deletedAt: true,
 };
-const PAYROLL_WORK_ENTRY_SELECT = {
+const PAYROLL_HOURS_SELECT = {
   id: true,
   employeeMembershipId: true,
   projectId: true,
@@ -23,9 +23,7 @@ const PAYROLL_WORK_ENTRY_SELECT = {
   grossHours: true,
   breakMinutes: true,
   hourlyRateCzk: true,
-  customerRateCzk: true,
   status: true,
-  createdAt: true,
 };
 const PAYROLL_MANAGER_ENTRY_SELECT = {
   id: true,
@@ -69,6 +67,73 @@ function resolvePeriod(typeInput, anchorInput) {
   }
   const end = new Date(next.getTime() - DAY_MS);
   return { type, anchor: toDateKey(anchor), start, end, next, startKey: toDateKey(start), endKey: toDateKey(end) };
+}
+
+function serializePeriod(period) {
+  return { type: period.type, anchor: period.anchor, start: period.startKey, end: period.endKey };
+}
+
+function payrollCompany(context, membership) {
+  return { id: membership.companyId, name: context.activeCompany?.name || membership.company?.name || '' };
+}
+
+function payrollRules(company) {
+  return {
+    breakMinutes: Number(company?.breakMinutes || 0),
+    standardDailyHours: Number(company?.standardDailyHours || 8),
+  };
+}
+
+export async function getManagerDashboardPayroll(client, context, anchor) {
+  const membership = context.activeMembership;
+  const period = resolvePeriod('month', anchor);
+  const [entries, companyRules] = await Promise.all([
+    client.workEntry.findMany({
+      where: {
+        companyId: membership.companyId,
+        workDate: { gte: period.start, lt: period.next },
+        OR: [
+          {
+            status: { in: ['SUBMITTED', 'APPROVED'] },
+            employeeMembership: { companyId: membership.companyId, user: { deletedAt: null } },
+          },
+          { employeeMembershipId: membership.id, status: { in: ['DRAFT', 'SUBMITTED', 'APPROVED'] } },
+        ],
+      },
+      select: {
+        ...PAYROLL_HOURS_SELECT,
+        employeeMembership: { select: { hourlyRateCzk: true, user: { select: { deletedAt: true } } } },
+      },
+      orderBy: { workDate: 'asc' },
+    }),
+    client.company.findUnique({
+      where: { id: membership.companyId },
+      select: { breakMinutes: true, standardDailyHours: true },
+    }),
+  ]);
+  const rules = payrollRules(companyRules);
+  const ownEntries = [];
+  const entriesByEmployee = new Map();
+  for (const entry of entries) {
+    if (entry.employeeMembershipId === membership.id) ownEntries.push(entry);
+    if (entry.status === 'DRAFT' || entry.employeeMembership.user.deletedAt) continue;
+    const employeeEntries = entriesByEmployee.get(entry.employeeMembershipId) || [];
+    employeeEntries.push(entry);
+    entriesByEmployee.set(entry.employeeMembershipId, employeeEntries);
+  }
+
+  const totals = { approvedHours: 0, pendingHours: 0, confirmedSalaryCzk: 0, predictedSalaryCzk: 0 };
+  for (const employeeEntries of entriesByEmployee.values()) {
+    const summary = calculateNetWorkSummary(employeeEntries, employeeEntries[0].employeeMembership.hourlyRateCzk, rules);
+    for (const key of Object.keys(totals)) totals[key] += toHundredths(summary[key]);
+  }
+
+  return {
+    company: payrollCompany(context, membership),
+    period: serializePeriod(period),
+    ownSummary: calculateNetWorkSummary(ownEntries, membership.hourlyRateCzk ?? '0', rules),
+    summary: Object.fromEntries(Object.entries(totals).map(([key, value]) => [key, formatHundredths(value)])),
+  };
 }
 
 function toHundredths(value) {
@@ -148,11 +213,18 @@ export async function getManagerPayroll(client, context, query = {}) {
         // must remain part of the company's financial reports.
         user: { is: { deletedAt: null } },
       },
-      include: {
+      select: {
+        id: true,
+        userId: true,
+        status: true,
+        role: true,
+        canAccessEmployeeCabinet: true,
+        hourlyRateCzk: true,
+        customerRateCzk: true,
         user: { select: PAYROLL_USER_SELECT },
         workEntries: {
           where: { workDate: { gte: period.start, lt: period.next }, status: { in: ['SUBMITTED', 'APPROVED'] } },
-          select: PAYROLL_WORK_ENTRY_SELECT,
+          select: PAYROLL_HOURS_SELECT,
           orderBy: { workDate: 'asc' },
         },
         employeeManagerTimesheetEntries: {
@@ -167,19 +239,19 @@ export async function getManagerPayroll(client, context, query = {}) {
       where: { id: managerMembership.companyId },
       select: { breakMinutes: true, standardDailyHours: true },
     }),
-    client.salaryAdvance.findMany({
+    client.salaryAdvance.groupBy({
+      by: ['employeeMembershipId'],
       where: {
         companyId: managerMembership.companyId,
         paidAt: { gte: period.start, lt: period.next },
       },
-      select: { employeeMembershipId: true, amountCzk: true },
+      _sum: { amountCzk: true },
     }),
   ]);
 
   const advanceByEmployee = new Map();
   for (const advance of advanceRows) {
-    const current = advanceByEmployee.get(advance.employeeMembershipId) || 0;
-    advanceByEmployee.set(advance.employeeMembershipId, current + toHundredths(advance.amountCzk));
+    advanceByEmployee.set(advance.employeeMembershipId, toHundredths(advance._sum.amountCzk));
   }
 
   const memberships = membershipRows.filter(membership =>
@@ -188,10 +260,7 @@ export async function getManagerPayroll(client, context, query = {}) {
     (membership.employeeManagerTimesheetEntries || []).length > 0 ||
     advanceByEmployee.has(membership.id)
   );
-  const rules = {
-    breakMinutes: Number(companyRules?.breakMinutes || 0),
-    standardDailyHours: Number(companyRules?.standardDailyHours || 8),
-  };
+  const rules = payrollRules(companyRules);
 
   let approvedHours = 0;
   let managerHours = 0;
@@ -285,9 +354,9 @@ export async function getManagerPayroll(client, context, query = {}) {
 
   return {
     role: 'MANAGER',
-    company: { id: managerMembership.companyId, name: context?.activeCompany?.name || managerMembership.company?.name || '' },
+    company: payrollCompany(context, managerMembership),
     workRules: { breakMinutes: rules.breakMinutes, standardDailyHours: rules.standardDailyHours.toFixed(2) },
-    period: { type: period.type, anchor: period.anchor, start: period.startKey, end: period.endKey },
+    period: serializePeriod(period),
     employees,
     summary: {
       employeeCount: employees.length,

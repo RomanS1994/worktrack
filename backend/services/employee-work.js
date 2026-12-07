@@ -3,6 +3,7 @@ import { randomUUID } from 'node:crypto';
 
 import { createAuditLog } from '../db/prisma-helpers.js';
 import { normalizeText, nowIso } from '../validation/common.js';
+import { calculateNetWorkEntries, calculateNetWorkSummary } from './work-time-calculation.js';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 const WEEKDAY_LABELS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
@@ -294,6 +295,41 @@ async function getSubmissionByCompany(client, companyId, submissionId) {
   });
   if (!submission) throw new Error('Weekly submission not found');
   return serializeWeeklySubmission(submission);
+}
+
+export async function getWorkRules(client, context) {
+  const company = await client.company.findUnique({
+    where: { id: context.activeMembership.companyId },
+    select: { breakMinutes: true, standardDailyHours: true },
+  });
+
+  return {
+    breakMinutes: Number(company?.breakMinutes || 0),
+    standardDailyHours: Number(company?.standardDailyHours || 8),
+  };
+}
+
+export function enrichWorkEntries(payload, { hourlyRateCzk = '0.00', rules = {} } = {}) {
+  const entries = Array.isArray(payload?.entries) ? payload.entries : [];
+  if (!entries.length) {
+    return {
+      ...payload,
+      summary: calculateNetWorkSummary([], hourlyRateCzk, rules),
+    };
+  }
+
+  const enrichedEntries = entries.map(entry => ({
+    ...entry,
+    grossHours: entry.grossHours == null ? entry.hours : String(entry.grossHours),
+    breakMinutes: Number(entry.breakMinutes || 0),
+    hourlyRateCzk: entry.hourlyRateCzk == null ? null : String(entry.hourlyRateCzk),
+  }));
+
+  return {
+    ...payload,
+    entries: calculateNetWorkEntries(enrichedEntries, rules),
+    summary: calculateNetWorkSummary(enrichedEntries, hourlyRateCzk, rules),
+  };
 }
 
 export async function getEmployeeWeek(client, context, weekStartInput) {

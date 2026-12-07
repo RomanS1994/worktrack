@@ -1,31 +1,17 @@
-import { getManagerPayroll } from './manager-payroll.js';
-import { calculateNetWorkSummary } from './work-time-calculation.js';
+import { getManagerDashboardPayroll } from './manager-payroll.js';
 import { getWeekRange, serializeWeek } from './week-utils.js';
 
 const DASHBOARD_USER_SELECT = {
-  id: true,
   email: true,
   firstName: true,
   lastName: true,
   name: true,
-  deletedAt: true,
 };
 const DASHBOARD_SUBMISSION_SELECT = {
   status: true,
   submittedAt: true,
   reviewedAt: true,
   rejectionReason: true,
-};
-const DASHBOARD_WORK_ENTRY_SELECT = {
-  id: true,
-  employeeMembershipId: true,
-  projectId: true,
-  workDate: true,
-  hours: true,
-  grossHours: true,
-  breakMinutes: true,
-  hourlyRateCzk: true,
-  status: true,
 };
 
 function employeeName(user) {
@@ -46,9 +32,8 @@ export async function getManagerDashboard(client, context, now = new Date()) {
 
   const range = getWeekRange(now);
   const week = serializeWeek(range);
-  const monthAnchor = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate()));
   const [payroll, activeProjectCount, pendingSubmissions, employees] = await Promise.all([
-    getManagerPayroll(client, context, { period: 'month', anchor: monthAnchor.toISOString().slice(0, 10) }),
+    getManagerDashboardPayroll(client, context, now.toISOString().slice(0, 10)),
     client.project.count({
       where: {
         companyId: membership.companyId,
@@ -69,7 +54,8 @@ export async function getManagerDashboard(client, context, now = new Date()) {
         deletedAt: null,
         user: { is: { deletedAt: null } },
       },
-      include: {
+      select: {
+        id: true,
         user: { select: DASHBOARD_USER_SELECT },
         weeklySubmissions: {
           where: { weekStart: range.weekStart },
@@ -100,26 +86,8 @@ export async function getManagerDashboard(client, context, now = new Date()) {
   const submitted = employeeStatuses.filter(item => item.status === 'SUBMITTED');
   const approved = employeeStatuses.filter(item => item.status === 'APPROVED');
   const ownStatus = employeeStatuses.find(item => item.id === membership.id) || null;
-  const ownPayroll = payroll.employees?.find(item => item.id === membership.id) || null;
-
-  let ownSummary = ownPayroll?.summary || null;
-  if (client.workEntry?.findMany) {
-    const monthStart = new Date(`${payroll.period.start}T00:00:00.000Z`);
-    const monthEndExclusive = new Date(new Date(`${payroll.period.end}T00:00:00.000Z`).getTime() + 24 * 60 * 60 * 1000);
-    const ownEntries = await client.workEntry.findMany({
-      where: {
-        companyId: membership.companyId,
-        employeeMembershipId: membership.id,
-        workDate: { gte: monthStart, lt: monthEndExclusive },
-        status: { in: ['DRAFT', 'SUBMITTED', 'APPROVED'] },
-      },
-      select: DASHBOARD_WORK_ENTRY_SELECT,
-      orderBy: { workDate: 'asc' },
-    });
-    ownSummary = calculateNetWorkSummary(ownEntries, membership.hourlyRateCzk ?? '0', payroll.workRules || {});
-  }
-
-  const ownSalaryCzk = (Number(ownSummary?.confirmedSalaryCzk || 0) + Number(ownSummary?.predictedSalaryCzk || 0)).toFixed(2);
+  const { ownSummary } = payroll;
+  const ownSalaryCzk = (Number(ownSummary.confirmedSalaryCzk) + Number(ownSummary.predictedSalaryCzk)).toFixed(2);
 
   return {
     role: 'MANAGER',
@@ -131,9 +99,9 @@ export async function getManagerDashboard(client, context, now = new Date()) {
       submittedAt: ownStatus?.submittedAt || '',
       reviewedAt: ownStatus?.reviewedAt || '',
       rejectionReason: ownStatus?.rejectionReason || '',
-      totalHours: ownSummary?.totalHours || '0.00',
-      approvedHours: ownSummary?.approvedHours || '0.00',
-      pendingHours: ownSummary?.pendingHours || '0.00',
+      totalHours: ownSummary.totalHours,
+      approvedHours: ownSummary.approvedHours,
+      pendingHours: ownSummary.pendingHours,
       salaryCzk: ownSalaryCzk,
     },
     summary: {
