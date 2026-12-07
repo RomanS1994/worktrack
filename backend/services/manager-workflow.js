@@ -36,7 +36,7 @@ function normalizeHoursString(value) {
   const raw = String(value ?? '').trim().replace(',', '.');
   if (!/^\d+(\.\d{1,2})?$/.test(raw)) throw new Error('Invalid hours value');
   const amount = Number(raw);
-  if (!Number.isFinite(amount) || amount <= 0 || amount > 24) throw new Error('Invalid hours value');
+  if (!Number.isFinite(amount) || amount < 0 || amount > 24) throw new Error('Invalid hours value');
   return amount.toFixed(2);
 }
 
@@ -492,7 +492,7 @@ export async function updateSubmittedWorkEntryByManager(client, context, entryId
   } else if (hasHours) {
     data.hours = normalizeHoursString(payload.hours);
     data.grossHours = null;
-    const correctionBreak = Object.prototype.hasOwnProperty.call(payload, 'breakMinutes') ? Number(payload.breakMinutes) : 0;
+    const correctionBreak = Number(data.hours) === 0 ? 0 : (Object.prototype.hasOwnProperty.call(payload, 'breakMinutes') ? Number(payload.breakMinutes) : 0);
     if (!Number.isInteger(correctionBreak) || correctionBreak < 0 || Number(data.hours) * 60 + correctionBreak > 1440) throw new Error('Invalid break');
     data.breakMinutes = correctionBreak;
     if (correctionBreak) data.grossHours = (Number(data.hours) + correctionBreak / 60).toFixed(2);
@@ -537,6 +537,64 @@ export async function updateSubmittedWorkEntryByManager(client, context, entryId
     note: entry.note || '',
   };
 }
+
+
+export async function deleteWorkEntryByManager(client, context, entryId) {
+  const managerMembership = ensureManagerContext(context);
+  const existing = await client.workEntry.findUnique({
+    where: { id: entryId },
+    include: { weeklySubmission: true, project: true, employeeMembership: { select: { userId: true } } },
+  });
+  if (!existing || existing.companyId !== managerMembership.companyId) throw new Error('Work entry not found');
+  const pendingSubmission = existing.status === 'SUBMITTED' && existing.weeklySubmission?.status === 'SUBMITTED';
+  const approvedCorrection = existing.status === 'APPROVED'
+    && (!existing.weeklySubmissionId || existing.weeklySubmission?.status === 'APPROVED');
+  if (!pendingSubmission && !approvedCorrection) throw new Error('Work entry cannot be deleted in its current status');
+  if (existing.employeeMembershipId === managerMembership.id && pendingSubmission) {
+    throw new Error('Managers cannot review their own submission');
+  }
+  if (approvedCorrection) {
+    const invoiced = await client.invoiceItem.count({
+      where: { workEntryId: existing.id, invoice: { is: { status: { not: 'CANCELLED' } } } },
+    });
+    if (invoiced) throw new Error('Approved hours are already included in an invoice. Cancel the invoice before deleting them.');
+  }
+
+  await createAuditLog(client, {
+    action: 'work_entry.manager_deleted',
+    actorUserId: managerMembership.userId,
+    targetUserId: existing.employeeMembership?.userId || null,
+    entityType: 'work_entry',
+    entityId: existing.id,
+    before: serializeWorkEntry(existing),
+    after: { deleted: true },
+  });
+  await client.workEntry.delete({ where: { id: existing.id } });
+
+  let submissionDeleted = false;
+  if (pendingSubmission && existing.weeklySubmissionId) {
+    const remaining = await client.workEntry.count({ where: { weeklySubmissionId: existing.weeklySubmissionId } });
+    if (!remaining) {
+      await client.weeklySubmission.delete({ where: { id: existing.weeklySubmissionId } });
+      submissionDeleted = true;
+    }
+  }
+
+  const workDate = existing.workDate.toISOString().slice(0, 10);
+  const previousHours = Number(existing.hours).toFixed(2);
+  if (existing.employeeMembership?.userId) {
+    await createNotification(client, {
+      companyId: managerMembership.companyId,
+      recipientMembershipId: existing.employeeMembershipId,
+      type: 'work_entry.hours_changed',
+      title: 'Work hours updated',
+      message: `Work hours for ${workDate} changed from ${previousHours} h to 0 h (entry deleted).`,
+      href: `/hours?date=${workDate}`,
+    });
+  }
+  return { ok: true, submissionId: existing.weeklySubmissionId || '', submissionDeleted };
+}
+
 
 export async function reviewWeeklySubmission(client, context, submissionId, decision, payload = {}) {
   const managerMembership = ensureManagerContext(context);
