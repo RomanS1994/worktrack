@@ -377,7 +377,7 @@ export async function markChatRead(client, context, body = {}) {
       RETURNING last_read_at AS "lastReadAt"
     `;
     if (!rows[0]?.lastReadAt) throw new Error('Chat message not found');
-    return { ok: true, lastReadAt: new Date(rows[0].lastReadAt).toISOString() };
+    return { ok: true, roomId: room.id, lastReadAt: new Date(rows[0].lastReadAt).toISOString() };
   }
 
   const requested = body.readAt ? new Date(body.readAt) : new Date();
@@ -390,11 +390,11 @@ export async function markChatRead(client, context, body = {}) {
      ORDER BY created_at DESC, id DESC
      LIMIT 1
   `;
-  if (!latestRows[0]?.createdAt) return { ok: true, lastReadAt: '' };
+  if (!latestRows[0]?.createdAt) return { ok: true, roomId: room.id, lastReadAt: '' };
   const latestAt = new Date(latestRows[0].createdAt);
   const readAt = requested.getTime() > latestAt.getTime() ? latestAt : requested;
 
-  await client.$executeRaw`
+  const rows = await client.$queryRaw`
     INSERT INTO chat_read_states (membership_id, company_id, room_id, last_read_at, updated_at)
     VALUES (${membership.id}, ${membership.companyId}, ${room.id}, ${readAt}, CURRENT_TIMESTAMP)
     ON CONFLICT (room_id, membership_id)
@@ -402,8 +402,9 @@ export async function markChatRead(client, context, body = {}) {
       company_id = EXCLUDED.company_id,
       last_read_at = GREATEST(chat_read_states.last_read_at, EXCLUDED.last_read_at),
       updated_at = CURRENT_TIMESTAMP
+    RETURNING last_read_at AS "lastReadAt"
   `;
-  return { ok: true, lastReadAt: readAt.toISOString() };
+  return { ok: true, roomId: room.id, lastReadAt: new Date(rows[0].lastReadAt).toISOString() };
 }
 
 export async function deleteChatMessage(client, context, messageId, requestedRoomId = '') {
@@ -421,7 +422,7 @@ export async function deleteChatMessage(client, context, messageId, requestedRoo
        AND company_id = ${membership.companyId}
        AND room_id = ${room.id}
   `;
-  return { ok: true, id: row.id, deletedAt: deletedAt.toISOString() };
+  return { ok: true, roomId: room.id, id: row.id, deletedAt: deletedAt.toISOString() };
 }
 
 export async function editChatMessage(client, context, messageId, requestedRoomId = '', body = '') {

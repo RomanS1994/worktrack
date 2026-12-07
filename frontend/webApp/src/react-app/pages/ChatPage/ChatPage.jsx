@@ -96,14 +96,18 @@ export function ChatPage(){
   const [connectionState,setConnectionState]=useState(()=>getChatConnectionState());
   const fallbackPolling=30000;
   const pollingInterval=connectionState==='connected'?300000:connectionState==='offline'?0:fallbackPolling;
-  const {data:roomsData}=useGetChatRoomsQuery();
+  const {data:roomsData}=useGetChatRoomsQuery(undefined,{
+    pollingInterval:connectionState==='connected'||connectionState==='offline'?0:fallbackPolling,
+    skipPollingIfUnfocused:true,
+  });
   const rooms=roomsData?.rooms||roomsData||[];
   const {data:membersData}=useGetChatMembersQuery(undefined,{skip:chatScreen!=='create'||role!=='MANAGER'});
   const [createChatRoom,{isLoading:creatingRoom}]=useCreateChatRoomMutation();
-  const {data,isLoading}=useGetChatMessagesQuery({roomId:activeRoomId,limit:50},{pollingInterval,skip:!activeRoomId});
-  const {data:summary}=useGetChatSummaryQuery({roomId:activeRoomId},{pollingInterval,skip:!activeRoomId});
-  const {data:presence}=useGetChatPresenceQuery({roomId:activeRoomId},{pollingInterval,skip:!activeRoomId});
-  const {data:readStateData}=useGetChatReadStatesQuery({roomId:activeRoomId},{pollingInterval,skip:!activeRoomId});
+  const liveQueryOptions={pollingInterval,skip:!activeRoomId,skipPollingIfUnfocused:true};
+  const {currentData:data,isLoading}=useGetChatMessagesQuery({roomId:activeRoomId,limit:50},liveQueryOptions);
+  const {currentData:summary}=useGetChatSummaryQuery({roomId:activeRoomId},liveQueryOptions);
+  const {currentData:presence}=useGetChatPresenceQuery({roomId:activeRoomId},liveQueryOptions);
+  const {currentData:readStateData}=useGetChatReadStatesQuery({roomId:activeRoomId},liveQueryOptions);
   const [loadOlder,{isFetching:loadingOlder}]=useLazyGetChatMessagesQuery();
   const [loadContext,{isFetching:loadingContext}]=useLazyGetChatMessageContextQuery();
   const [sendMessage]=useSendChatMessageMutation();

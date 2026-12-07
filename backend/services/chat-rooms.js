@@ -19,7 +19,7 @@ function memberAvatar(row) {
   return avatarUrlFromRecord(row.userId, { hash: row.avatarHash }) || avatarUrl(row.userId, row.avatarDataUrl);
 }
 
-async function getRoom(client, context, roomId) {
+async function getRooms(client, context, roomId = '') {
   const membership = getMembership(context);
   const roomRows = await client.$queryRaw`
     SELECT r.id, r.name, r.type, r.created_at AS "createdAt", r.updated_at AS "updatedAt",
@@ -28,7 +28,6 @@ async function getRoom(client, context, roomId) {
         WHERE cm."companyId" = r.company_id AND cm.status = 'ACTIVE' AND cm."deletedAt" IS NULL
           AND (r.type = 'COMPANY' OR (rm.room_id IS NOT NULL AND rm.left_at IS NULL))) AS "memberCount",
       (SELECT COUNT(*)::int FROM chat_messages unread
-        LEFT JOIN chat_read_states rs ON rs.room_id = r.id AND rs.membership_id = ${membership.id}
         WHERE unread.room_id = r.id AND unread.deleted_at IS NULL
           AND unread.author_membership_id <> ${membership.id}
           AND unread.created_at > COALESCE(rs.last_read_at, 'epoch'::timestamptz)) AS "unreadCount",
@@ -41,23 +40,36 @@ async function getRoom(client, context, roomId) {
       AND current_member."companyId" = r.company_id AND current_member.status = 'ACTIVE'
       AND current_member."deletedAt" IS NULL
     LEFT JOIN chat_room_members self ON self.room_id = r.id AND self.membership_id = ${membership.id}
-    WHERE r.id = ${roomId} AND r.company_id = ${membership.companyId}
+    LEFT JOIN chat_read_states rs ON rs.room_id = r.id AND rs.membership_id = ${membership.id}
+    WHERE r.company_id = ${membership.companyId}
+      AND (${roomId} = '' OR r.id = ${roomId})
       AND (r.type = 'COMPANY' OR (self.room_id IS NOT NULL AND self.left_at IS NULL))
-    LIMIT 1`;
-  if (!roomRows[0]) throw new Error('Chat room not found');
-  const room = roomRows[0];
+    ORDER BY r.updated_at DESC, r.id`;
+  if (!roomRows.length) return [];
+  const ids = roomRows.map(room => room.id);
   const participants = await client.$queryRaw`
-    SELECT cm.id AS "membershipId", cm.role::text AS role, u.id AS "userId", u.name, u.email,
+    SELECT r.id AS "roomId", cm.id AS "membershipId", cm.role::text AS role, u.id AS "userId", u.name, u.email,
       u.profile ->> 'avatarDataUrl' AS "avatarDataUrl", ua.hash AS "avatarHash"
     FROM chat_rooms r
     JOIN company_memberships cm ON cm."companyId" = r.company_id
     JOIN users u ON u.id = cm."userId"
     LEFT JOIN chat_room_members rm ON rm.room_id = r.id AND rm.membership_id = cm.id
     LEFT JOIN user_avatars ua ON ua."userId" = u.id
-    WHERE r.id = ${roomId} AND (r.type = 'COMPANY' OR (rm.room_id IS NOT NULL AND rm.left_at IS NULL)) AND cm.status = 'ACTIVE'
+    WHERE r.id = ANY(${ids}::text[]) AND (r.type = 'COMPANY' OR (rm.room_id IS NOT NULL AND rm.left_at IS NULL)) AND cm.status = 'ACTIVE'
       AND cm."deletedAt" IS NULL AND u."deletedAt" IS NULL
-    ORDER BY CASE WHEN cm.role = 'MANAGER' THEN 0 ELSE 1 END, lower(COALESCE(u.name, u.email))`;
-  return {
+    ORDER BY r.id, CASE WHEN cm.role = 'MANAGER' THEN 0 ELSE 1 END, lower(COALESCE(u.name, u.email))`;
+  const participantsByRoom = new Map();
+  for (const row of participants) {
+    const roomMembers = participantsByRoom.get(row.roomId) || [];
+    roomMembers.push({
+      membershipId: row.membershipId,
+      name: row.name || row.email || 'User',
+      role: row.role,
+      avatarDataUrl: memberAvatar(row),
+    });
+    participantsByRoom.set(row.roomId, roomMembers);
+  }
+  return roomRows.map(room => ({
     id: room.id,
     name: room.name,
     type: room.type,
@@ -69,13 +81,14 @@ async function getRoom(client, context, roomId) {
       ...room.lastMessage,
       createdAt: new Date(room.lastMessage.createdAt).toISOString(),
     } : null,
-    participants: participants.map(row => ({
-      membershipId: row.membershipId,
-      name: row.name || row.email || 'User',
-      role: row.role,
-      avatarDataUrl: memberAvatar(row),
-    })),
-  };
+    participants: participantsByRoom.get(room.id) || [],
+  }));
+}
+
+async function getRoom(client, context, roomId) {
+  const [room] = await getRooms(client, context, roomId);
+  if (!room) throw new Error('Chat room not found');
+  return room;
 }
 
 export async function requireChatRoom(client, context, requestedRoomId = '') {
@@ -99,7 +112,7 @@ export async function requireChatRoom(client, context, requestedRoomId = '') {
 export async function getChatRoomRecipientIds(client, context, requestedRoomId = '') {
   const room = await requireChatRoom(client, context, requestedRoomId);
   const rows = await client.$queryRaw`
-    SELECT rm.membership_id AS "membershipId"
+    SELECT cm.id AS "membershipId"
       FROM chat_rooms r
       JOIN company_memberships cm ON cm."companyId" = r.company_id
       LEFT JOIN chat_room_members rm ON rm.room_id = r.id AND rm.membership_id = cm.id
@@ -109,17 +122,7 @@ export async function getChatRoomRecipientIds(client, context, requestedRoomId =
 }
 
 export async function listChatRooms(client, context) {
-  const membership = getMembership(context);
-  const rows = await client.$queryRaw`
-    SELECT r.id
-    FROM chat_rooms r
-    LEFT JOIN chat_room_members rm ON rm.room_id = r.id AND rm.membership_id = ${membership.id}
-    WHERE r.company_id = ${membership.companyId}
-      AND (r.type = 'COMPANY' OR rm.left_at IS NULL AND rm.room_id IS NOT NULL)
-    ORDER BY r.updated_at DESC, r.id`;
-  const rooms = [];
-  for (const row of rows) rooms.push(await getRoom(client, context, row.id));
-  return { rooms };
+  return { rooms: await getRooms(client, context) };
 }
 
 export async function listChatMembers(client, context) {

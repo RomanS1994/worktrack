@@ -149,11 +149,19 @@ function upsertServerMessage(draft, message) {
   }
 }
 
+export function chatRoomTag(scope, roomId = '') {
+  return { type: 'Notifications', id: `${scope}:${roomId}` };
+}
+
+function scopedChatTags(scope, roomId) {
+  return [{ type: 'Notifications', id: scope }, chatRoomTag(scope, roomId)];
+}
+
 export const chatApi = baseApi.injectEndpoints({
   endpoints: builder => ({
     getChatSummary: builder.query({
       query: ({ roomId = '' } = {}) => ({ url: '/chat/summary', params: { roomId } }),
-      providesTags: [{ type: 'Notifications', id: 'CHAT_SUMMARY' }],
+      providesTags: (_result, _error, args) => scopedChatTags('CHAT_SUMMARY', args?.roomId),
     }),
     getChatPresence: builder.query({
       query: ({ roomId = '' } = {}) => ({ url: '/chat/presence', params: { roomId } }),
@@ -161,7 +169,7 @@ export const chatApi = baseApi.injectEndpoints({
     }),
     getChatReadStates: builder.query({
       query: ({ roomId = '' } = {}) => ({ url: '/chat/read-states', params: { roomId } }),
-      providesTags: [{ type: 'Notifications', id: 'CHAT_READ_STATES' }],
+      providesTags: (_result, _error, args) => scopedChatTags('CHAT_READ_STATES', args?.roomId),
     }),
     getChatReactions: builder.query({
       query: messageIds => ({
@@ -179,7 +187,7 @@ export const chatApi = baseApi.injectEndpoints({
           roomId,
         },
       }),
-      providesTags: [{ type: 'Notifications', id: 'CHAT_MESSAGES' }],
+      providesTags: (_result, _error, args) => scopedChatTags('CHAT_MESSAGES', args?.roomId),
     }),
     getChatMessageContext: builder.query({
       query: ({ messageId, radius = 20, roomId = '' }) => ({
@@ -229,7 +237,10 @@ export const chatApi = baseApi.injectEndpoints({
     }),
     markChatRead: builder.mutation({
       query: body => ({ url: '/chat/read', method: 'POST', body }),
-      invalidatesTags: [{ type: 'Notifications', id: 'CHAT_SUMMARY' }],
+      invalidatesTags: (_result, error, args) => error ? [] : [
+        chatRoomTag('CHAT_SUMMARY', args?.roomId),
+        { type: 'Notifications', id: 'CHAT_ROOMS' },
+      ],
     }),
     deleteChatMessage: builder.mutation({
       query: ({ messageId, roomId = '' }) => ({ url: `/chat/messages/${messageId}`, method: 'DELETE', params: { roomId } }),

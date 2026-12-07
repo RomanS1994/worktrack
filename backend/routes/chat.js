@@ -131,6 +131,7 @@ export async function handleChatRoutes(request, response, { url, pathName }) {
     });
     const recipients = await runStoreRead({ prisma: client => getChatRoomRecipientIds(client, context, payload.roomId || '') });
     broadcastCompanyChat(context.activeMembership.companyId, 'reaction', {
+      roomId: payload.roomId,
       messageId: payload.messageId,
       emoji: payload.emoji,
       membershipId: context.activeMembership.id,
@@ -213,9 +214,9 @@ export async function handleChatRoutes(request, response, { url, pathName }) {
   if (request.method === 'POST' && pathName === '/api/chat/read') {
     const body = await readJsonBody(request);
     const payload = await runStoreTransaction({ prisma: client => markChatRead(client, context, body) });
-    const recipients = await runStoreRead({ prisma: client => getChatRoomRecipientIds(client, context, body.roomId || '') });
+    const recipients = await runStoreRead({ prisma: client => getChatRoomRecipientIds(client, context, payload.roomId) });
     broadcastCompanyChat(context.activeMembership.companyId, 'read', {
-      roomId: body.roomId || '',
+      roomId: payload.roomId,
       membershipId: context.activeMembership.id,
       lastReadAt: payload.lastReadAt,
     }, recipients);
@@ -232,7 +233,7 @@ export async function handleChatRoutes(request, response, { url, pathName }) {
     });
     const recipients = await runStoreRead({ prisma: client => getChatRoomRecipientIds(client, context, roomId) });
     broadcastCompanyChat(context.activeMembership.companyId, 'edit', {
-      roomId,
+      roomId: payload.message.roomId,
       message: payload.message,
       membershipId: context.activeMembership.id,
     }, recipients);
@@ -245,7 +246,6 @@ export async function handleChatRoutes(request, response, { url, pathName }) {
     });
     const recipients = await runStoreRead({ prisma: client => getChatRoomRecipientIds(client, context, url.searchParams.get('roomId') || '') });
     broadcastCompanyChat(context.activeMembership.companyId, 'delete', {
-      roomId: url.searchParams.get('roomId') || '',
       ...payload,
       membershipId: context.activeMembership.id,
     }, recipients);

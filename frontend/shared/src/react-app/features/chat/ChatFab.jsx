@@ -18,7 +18,8 @@ export function ChatFab() {
   const { data } = useGetChatSummaryQuery(undefined, {
     skip: hidden,
     pollingInterval: 15000,
-    refetchOnMountOrArgChange: true,
+    skipPollingIfUnfocused: true,
+    refetchOnMountOrArgChange: 15,
   });
 
   if (hidden) return null;

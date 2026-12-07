@@ -36,6 +36,7 @@ test('mark chat read resolves read time from a message in the active company', a
 
   const result = await markChatRead(client, context(), { messageId: 'message-1' });
 
+  assert.equal(result.roomId, 'room-1');
   assert.equal(result.lastReadAt, messageAt.toISOString());
 });
 
@@ -52,21 +53,24 @@ test('mark chat read rejects a message outside the active company', async () => 
   );
 });
 
-test('legacy read timestamp is clamped to the latest real message', async () => {
+test('legacy read timestamp is clamped and reports the persisted, monotonic read state', async () => {
   const latestAt = new Date('2026-09-06T09:00:00.000Z');
+  const persistedAt = new Date('2026-09-06T09:05:00.000Z');
   let writtenAt = null;
   const client = {
-    $queryRaw: async (...args) => /SELECT r\.id, r\.type/.test(args[0].join(''))
-      ? [{ id: 'room-1', type: 'COMPANY' }]
-      : [{ createdAt: latestAt }],
-    $executeRaw: async (...args) => {
-      writtenAt = taggedValues(args)[3];
-      return 1;
+    $queryRaw: async (...args) => {
+      const sql = args[0].join('');
+      if (/SELECT r\.id, r\.type/.test(sql)) return [{ id: 'room-1', type: 'COMPANY' }];
+      if (/INSERT INTO chat_read_states/.test(sql)) {
+        writtenAt = taggedValues(args)[3];
+        return [{ lastReadAt: persistedAt }];
+      }
+      return [{ createdAt: latestAt }];
     },
   };
 
   const result = await markChatRead(client, context(), { readAt: '2099-01-01T00:00:00.000Z' });
 
-  assert.equal(result.lastReadAt, latestAt.toISOString());
+  assert.equal(result.lastReadAt, persistedAt.toISOString());
   assert.equal(new Date(writtenAt).toISOString(), latestAt.toISOString());
 });
